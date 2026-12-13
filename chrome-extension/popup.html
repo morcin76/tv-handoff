@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TV Handoff</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="header">
+      <div class="brand">
+        <span class="logo">📺</span>
+        <div>
+          <h1>TV Handoff</h1>
+          <p class="subtitle">Kayıpsız 60fps · PC Kapansa da Devam</p>
+        </div>
+      </div>
+      <button id="versionBadge" class="version-badge" title="Sürüm Geçmişi">v1.0.0 · 📜</button>
+    </header>
+
+    <!-- TV Bağlantı Kartı -->
+    <section class="card connection-card">
+      <div class="row-between">
+        <div class="status-line">
+          <span id="statusDot" class="dot dot-idle"></span>
+          <span id="statusText">TV kontrol ediliyor...</span>
+        </div>
+        <button id="testConnBtn" class="btn-ghost btn-sm">Test Et</button>
+      </div>
+      <div class="input-row">
+        <input id="tvIpInput" type="text" placeholder="TV IP (örn. 192.168.1.45)" autocomplete="off" />
+        <input id="tvPortInput" type="number" value="8765" min="1" max="65535" class="port-input" />
+      </div>
+      <div class="options-row">
+        <label class="checkbox-label">
+          <input id="resumePosCheck" type="checkbox" checked />
+          <span>Kaldığım saniyeden (<span id="detectedTime">00:00</span>)</span>
+        </label>
+        <label class="checkbox-label">
+          <input id="pausePcCheck" type="checkbox" checked />
+          <span>PC'de duraklat</span>
+        </label>
+      </div>
+    </section>
+
+    <!-- TV Tarayıcısında Aç -->
+    <button id="openInBrowserBtn" class="btn-browser" title="Aktif sekmeyi doğrudan TV'deki Yandex Tarayıcı'da açar (Cloudflare engelli siteler için)">
+      🌐 Bu Sayfayı TV Tarayıcısında Aç
+    </button>
+
+    <!-- Aktif TV Kumandası (TV oynatıyorsa görünür) -->
+    <section id="remoteCard" class="card remote-card hidden">
+      <div class="row-between">
+        <div class="remote-title" id="remoteTitle">TV'de Oynatılıyor</div>
+        <span class="remote-time" id="remoteTime"></span>
+      </div>
+      <div class="remote-controls">
+        <button class="btn-remote" data-action="seek_back">-15 sn</button>
+        <button class="btn-remote btn-remote-main" data-action="toggle" id="remoteToggleBtn">⏯ Oynat/Duraklat</button>
+        <button class="btn-remote" data-action="seek_fwd">+15 sn</button>
+        <button class="btn-remote btn-danger" data-action="stop">⏹</button>
+      </div>
+    </section>
+
+    <!-- Altyazı Seçimi (varsa görünür) -->
+    <section id="subtitleSection" class="card subtitle-card hidden">
+      <label for="subtitleSelect" class="field-label">Yakalanan Altyazı</label>
+      <select id="subtitleSelect">
+        <option value="">Altyazı gönderme</option>
+      </select>
+    </section>
+
+    <!-- Yakalanan Videolar -->
+    <section class="section-block">
+      <div class="row-between section-header">
+        <h2>Yakalanan Videolar</h2>
+        <button id="clearListBtn" class="btn-ghost btn-sm">Temizle</button>
+      </div>
+      <div id="mediaList" class="media-list"></div>
+    </section>
+
+    <!-- Manuel Link Gönderme -->
+    <details class="card manual-card">
+      <summary>Manuel Video Linki Gönder</summary>
+      <div class="manual-body">
+        <input id="manualUrlInput" type="url" placeholder="https://.../video.m3u8 veya .mp4 veya YouTube linki" />
+        <button id="manualSendBtn" class="btn-primary">TV'ye Gönder</button>
+      </div>
+    </details>
+
+    <div id="toast" class="toast hidden"></div>
+  </div>
+
+  <!-- Sürüm Geçmişi Modalı -->
+  <div id="changelogModal" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="row-between modal-header">
+        <h3>📜 Sürüm Geçmişi</h3>
+        <button id="closeChangelogBtn" class="btn-ghost btn-sm">✕</button>
+      </div>
+      <div id="changelogBody" class="changelog-body"></div>
+    </div>
+  </div>
+
+  <script src="version.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

@@ -1,0 +1,21 @@
+# Android / Gradle
+android-tv-app/.gradle/
+android-tv-app/build/
+android-tv-app/app/build/
+android-tv-app/local.properties
+android-tv-app/*.apk
+*.apk
+*.ap_
+*.aab
+*.dex
+*.class
+
+# IDE / OS
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Conversation logs / local notes
+konusma-gecmisi.md

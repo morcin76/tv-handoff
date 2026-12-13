@@ -1,0 +1,387 @@
+// TV Handoff — Background Service Worker
+// Yakalanan medya akışlarını (HLS/DASH/MP4), altyazıları (.vtt/.srt) ve HTTP başlıklarını sekme bazlı saklar.
+
+const MEDIA_URL_REGEX = /\.(m3u8|mpd|mp4|m4v|webm|mkv)(\?.*|#.*|$)/i;
+const SUBTITLE_URL_REGEX = /\.(vtt|srt)(\?.*|#.*|$)/i;
+const SEGMENT_IGNORE_REGEX = /\.(ts|m4s|m4a|aac|mp3|ogg|opus|wav|flac|jpg|jpeg|png|webp|gif|css|js|woff2?)(\?.*|#.*|$)/i;
+const TRACKING_IGNORE_REGEX = /(doubleclick|googlesyndication|google-analytics|adservice|analytics|telemetry|beacon|pixel)/i;
+// Sadece ses, sadece görüntü, altyazı veya önizleme akışlarını ele
+const AUDIO_OR_VIDEO_ONLY_REGEX = /(^|[\/_\-.?&=])(audio[-_]?only|video[-_]?only|a[-_]?only|v[-_]?only|audio|sound|voice|dub|aac|mp3|opus|subtitle|subtitles|caption|captions|thumb|thumbs|thumbnail|sprite|preview|teaser|storyboard)([\/_\-.?&=]|$)/i;
+const MASTER_HLS_REGEX = /(^|[\/_\-.])(master|playlist|manifest|index|nm\.php)([\/_\-.?]|$)/i;
+const CHILD_HLS_REGEX = /(^|[\/_\-.])(nl\.php|chunklist|prog_index|media[_-]?\d*|variant|rendition|subplaylist|720p?|1080p?|480p?|360p?|240p?|1440p?|2160p?|4k|hd|sd)([\/_\-.?]|$)/i;
+
+const MEDIA_CONTENT_TYPES = [
+  "application/vnd.apple.mpegurl",
+  "application/x-mpegurl",
+  "audio/mpegurl",
+  "application/dash+xml",
+  "video/mp4",
+  "video/webm",
+  "video/x-matroska",
+  "video/quicktime"
+];
+
+const SUBTITLE_CONTENT_TYPES = [
+  "text/vtt",
+  "application/x-subrip",
+  "text/srt"
+];
+
+const IMPORTANT_HEADERS = new Set([
+  "referer",
+  "origin",
+  "user-agent",
+  "cookie",
+  "authorization"
+]);
+
+// requestId -> { headers, tabId, url, timestamp }
+const pendingRequestHeaders = new Map();
+
+function normalizeHeaders(requestHeaders = [], initiator = "") {
+  const result = {};
+  for (const h of requestHeaders) {
+    if (!h || !h.name || !h.value) continue;
+    const lower = h.name.toLowerCase();
+    if (IMPORTANT_HEADERS.has(lower)) {
+      result[h.name] = h.value;
+    }
+  }
+  // Iframe'den yapılan isteklerde Referer/Origin eksikse initiator'ı kullan
+  if (initiator && initiator.startsWith("http")) {
+    const cleanOrigin = initiator.replace(/\/+$/, "");
+    const hasReferer = Object.keys(result).some((k) => k.toLowerCase() === "referer");
+    const hasOrigin = Object.keys(result).some((k) => k.toLowerCase() === "origin");
+    if (!hasReferer) result["Referer"] = `${cleanOrigin}/`;
+    if (!hasOrigin) result["Origin"] = cleanOrigin;
+  }
+  return result;
+}
+
+function detectMediaKind(url, contentType = "") {
+  const ct = contentType.toLowerCase();
+  const u = url.toLowerCase();
+
+  if (ct.includes("mpegurl") || /\.m3u8(\?|$|#)/.test(u)) return "HLS";
+  if (ct.includes("dash+xml") || /\.mpd(\?|$|#)/.test(u)) return "DASH";
+  if (ct.includes("video/mp4") || /\.(mp4|m4v)(\?|$|#)/.test(u)) return "MP4";
+  if (ct.includes("video/webm") || /\.webm(\?|$|#)/.test(u)) return "WEBM";
+  if (ct.includes("matroska") || /\.mkv(\?|$|#)/.test(u)) return "MKV";
+  return "VIDEO";
+}
+
+function isMasterPlaylist(kind, url) {
+  if (kind !== "HLS" && kind !== "DASH") return false;
+  const lower = url.toLowerCase();
+  if (CHILD_HLS_REGEX.test(lower)) return false;
+  return MASTER_HLS_REGEX.test(lower);
+}
+
+function isChildVariantPlaylist(kind, url) {
+  if (kind !== "HLS") return false;
+  const lower = url.toLowerCase();
+  return CHILD_HLS_REGEX.test(lower);
+}
+
+function getStreamHost(url) {
+  try {
+    return new URL(url).hostname.toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
+function getStreamDedupeKey(url) {
+  try {
+    const u = new URL(url);
+    return `${u.origin}${u.pathname}`.toLowerCase();
+  } catch {
+    return url.toLowerCase();
+  }
+}
+
+function getStreamPriority(kind, url) {
+  let score = 0;
+  if (kind === "HLS") score += 100;
+  else if (kind === "DASH") score += 90;
+  else if (kind === "MP4") score += 70;
+  else score += 50;
+
+  if (isMasterPlaylist(kind, url)) {
+    score += 50;
+  } else if (isChildVariantPlaylist(kind, url)) {
+    score -= 30;
+  }
+  return score;
+}
+
+function filterVisibleStreams(streams = []) {
+  // Aynı hostta ana (master) HLS akışı varsa, o hosttaki alt (video-only/audio-only/chunklist/nl.php) listeleri gizle
+  const masterHosts = new Set(
+    streams
+      .filter((s) => s.isMaster)
+      .map((s) => getStreamHost(s.url))
+      .filter(Boolean)
+  );
+
+  const filtered = streams.filter((s) => {
+    const host = getStreamHost(s.url);
+    if (s.kind === "HLS" && !s.isMaster && host && masterHosts.has(host)) {
+      return false;
+    }
+    return true;
+  });
+
+  // Hiçbir şey kalmadıysa (beklenmedik durum) orijinali döndür
+  return filtered.length > 0 ? filtered : streams;
+}
+
+function isYouTubeUrl(url = "") {
+  return /^https?:\/\/(www\.|m\.)?(youtube\.com\/(watch|shorts|live)|youtu\.be\/)/i.test(url);
+}
+
+async function getTabState(tabId) {
+  const key = `tab_${tabId}`;
+  const data = await chrome.storage.session.get(key);
+  return data[key] || { streams: [], subtitles: [] };
+}
+
+async function saveTabState(tabId, state) {
+  const key = `tab_${tabId}`;
+  await chrome.storage.session.set({ [key]: state });
+  await updateBadge(tabId, state);
+}
+
+async function clearTabState(tabId) {
+  const key = `tab_${tabId}`;
+  await chrome.storage.session.remove(key);
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    if (tab && isYouTubeUrl(tab.url)) {
+      await chrome.action.setBadgeText({ tabId, text: "YT" });
+      await chrome.action.setBadgeBackgroundColor({ tabId, color: "#ef4444" });
+      return;
+    }
+  } catch (_) {}
+  try {
+    await chrome.action.setBadgeText({ tabId, text: "" });
+  } catch (_) {}
+}
+
+async function updateBadge(tabId, state) {
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    if (tab && isYouTubeUrl(tab.url)) {
+      await chrome.action.setBadgeText({ tabId, text: "YT" });
+      await chrome.action.setBadgeBackgroundColor({ tabId, color: "#ef4444" });
+      return;
+    }
+    const visibleStreams = filterVisibleStreams(state.streams);
+    const count = visibleStreams.length;
+    await chrome.action.setBadgeText({
+      tabId,
+      text: count > 0 ? String(count) : ""
+    });
+    if (count > 0) {
+      await chrome.action.setBadgeBackgroundColor({ tabId, color: "#10b981" });
+    }
+  } catch (_) {
+    // Sekme kapanmış olabilir
+  }
+}
+
+async function recordStream(tabId, item) {
+  if (tabId < 0) return;
+  if (AUDIO_OR_VIDEO_ONLY_REGEX.test(item.url)) return;
+
+  const state = await getTabState(tabId);
+  const enriched = {
+    ...item,
+    isMaster: isMasterPlaylist(item.kind, item.url),
+    dedupeKey: getStreamDedupeKey(item.url)
+  };
+
+  // Aynı URL veya aynı host+pathname (ör. tekrarlı nl.php?v=...) varsa üzerine yaz
+  const existingIdx = state.streams.findIndex(
+    (s) => s.url === enriched.url || (s.dedupeKey && s.dedupeKey === enriched.dedupeKey)
+  );
+  if (existingIdx >= 0) {
+    state.streams[existingIdx] = {
+      ...state.streams[existingIdx],
+      ...enriched,
+      headers: { ...state.streams[existingIdx].headers, ...enriched.headers },
+      capturedAt: enriched.capturedAt
+    };
+  } else {
+    state.streams.unshift(enriched);
+  }
+
+  // Öncelik (ana akış en üstte) ve yakalanma zamanına göre sırala
+  state.streams.sort((a, b) => {
+    if (b.priority !== a.priority) return b.priority - a.priority;
+    return b.capturedAt - a.capturedAt;
+  });
+  state.streams = state.streams.slice(0, 20);
+
+  await saveTabState(tabId, state);
+}
+
+async function recordSubtitle(tabId, item) {
+  if (tabId < 0) return;
+  const state = await getTabState(tabId);
+  if (!state.subtitles.some((s) => s.url === item.url)) {
+    state.subtitles.unshift(item);
+    state.subtitles = state.subtitles.slice(0, 10);
+    await saveTabState(tabId, state);
+  }
+}
+
+// 1) İstek başlıklarını yakala
+chrome.webRequest.onBeforeSendHeaders.addListener(
+  (details) => {
+    if (details.tabId < 0) return;
+    if (!details.url.startsWith("http")) return;
+    if (TRACKING_IGNORE_REGEX.test(details.url)) return;
+    if (SEGMENT_IGNORE_REGEX.test(details.url)) return;
+
+    const headers = normalizeHeaders(details.requestHeaders, details.initiator || "");
+    pendingRequestHeaders.set(details.requestId, {
+      headers,
+      tabId: details.tabId,
+      url: details.url,
+      timestamp: Date.now()
+    });
+
+    // Eski kayıtları temizle
+    if (pendingRequestHeaders.size > 400) {
+      const cutoff = Date.now() - 30000;
+      for (const [reqId, val] of pendingRequestHeaders.entries()) {
+        if (val.timestamp < cutoff) pendingRequestHeaders.delete(reqId);
+      }
+    }
+
+    // URL uzantısından doğrudan medya veya altyazı tespiti
+    if (SUBTITLE_URL_REGEX.test(details.url)) {
+      recordSubtitle(details.tabId, {
+        url: details.url,
+        label: extractFileName(details.url) || "Altyazı",
+        headers,
+        capturedAt: Date.now()
+      });
+      return;
+    }
+
+    if (MEDIA_URL_REGEX.test(details.url)) {
+      const kind = detectMediaKind(details.url);
+      recordStream(details.tabId, {
+        url: details.url,
+        kind,
+        priority: getStreamPriority(kind, details.url),
+        headers,
+        capturedAt: Date.now()
+      });
+    }
+  },
+  { urls: ["<all_urls>"] },
+  ["requestHeaders", "extraHeaders"]
+);
+
+// 2) Uzantısız video/playlist akışlarını Content-Type üzerinden yakala
+chrome.webRequest.onHeadersReceived.addListener(
+  (details) => {
+    if (details.tabId < 0) return;
+    const saved = pendingRequestHeaders.get(details.requestId);
+    pendingRequestHeaders.delete(details.requestId);
+
+    if (details.statusCode < 200 || details.statusCode >= 400) return;
+    if (!details.url.startsWith("http")) return;
+    if (TRACKING_IGNORE_REGEX.test(details.url)) return;
+    if (SEGMENT_IGNORE_REGEX.test(details.url)) return;
+
+    const ctHeader = (details.responseHeaders || []).find(
+      (h) => h.name && h.name.toLowerCase() === "content-type"
+    );
+    const contentType = ctHeader ? ctHeader.value.toLowerCase() : "";
+    if (!contentType) return;
+
+    const headers = saved
+      ? saved.headers
+      : normalizeHeaders([], details.initiator || "");
+
+    if (SUBTITLE_CONTENT_TYPES.some((t) => contentType.includes(t))) {
+      recordSubtitle(details.tabId, {
+        url: details.url,
+        label: extractFileName(details.url) || "Altyazı",
+        headers,
+        capturedAt: Date.now()
+      });
+      return;
+    }
+
+    if (MEDIA_CONTENT_TYPES.some((t) => contentType.includes(t))) {
+      // Çok küçük video önizlemelerini atlamak için content-length kontrolü (mp4/webm için < 300KB atla)
+      const clHeader = (details.responseHeaders || []).find(
+        (h) => h.name && h.name.toLowerCase() === "content-length"
+      );
+      const isPlaylist = contentType.includes("mpegurl") || contentType.includes("dash+xml");
+      if (!isPlaylist && clHeader) {
+        const size = parseInt(clHeader.value, 10);
+        if (!Number.isNaN(size) && size > 0 && size < 300 * 1024) {
+          return;
+        }
+      }
+
+      const kind = detectMediaKind(details.url, contentType);
+      recordStream(details.tabId, {
+        url: details.url,
+        kind,
+        priority: getStreamPriority(kind, details.url),
+        headers,
+        capturedAt: Date.now()
+      });
+    }
+  },
+  { urls: ["<all_urls>"] },
+  ["responseHeaders"]
+);
+
+// Sekme navigasyonunda temizle / YouTube rozeti göster
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  if (changeInfo.status === "loading" && changeInfo.url) {
+    clearTabState(tabId);
+  } else if (changeInfo.status === "complete" && tab?.url && isYouTubeUrl(tab.url)) {
+    chrome.action.setBadgeText({ tabId, text: "YT" }).catch(() => {});
+    chrome.action.setBadgeBackgroundColor({ tabId, color: "#ef4444" }).catch(() => {});
+  }
+});
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+  chrome.storage.session.remove(`tab_${tabId}`).catch(() => {});
+});
+
+// Popup ile mesajlaşma
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (msg.type === "GET_TAB_MEDIA") {
+    getTabState(msg.tabId).then((state) =>
+      sendResponse({
+        ...state,
+        streams: filterVisibleStreams(state.streams)
+      })
+    );
+    return true;
+  }
+  if (msg.type === "CLEAR_TAB_MEDIA") {
+    clearTabState(msg.tabId).then(() => sendResponse({ ok: true }));
+    return true;
+  }
+});
+
+function extractFileName(url) {
+  try {
+    const parsed = new URL(url);
+    const parts = parsed.pathname.split("/").filter(Boolean);
+    return parts[parts.length - 1] || "";
+  } catch {
+    return "";
+  }
+}

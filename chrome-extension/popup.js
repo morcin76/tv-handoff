@@ -1,0 +1,524 @@
+// TV Handoff — Popup Controller
+
+const els = {
+  versionBadge: document.getElementById("versionBadge"),
+  statusDot: document.getElementById("statusDot"),
+  statusText: document.getElementById("statusText"),
+  testConnBtn: document.getElementById("testConnBtn"),
+  tvIpInput: document.getElementById("tvIpInput"),
+  tvPortInput: document.getElementById("tvPortInput"),
+  resumePosCheck: document.getElementById("resumePosCheck"),
+  pausePcCheck: document.getElementById("pausePcCheck"),
+  detectedTime: document.getElementById("detectedTime"),
+  remoteCard: document.getElementById("remoteCard"),
+  remoteTitle: document.getElementById("remoteTitle"),
+  remoteTime: document.getElementById("remoteTime"),
+  subtitleSection: document.getElementById("subtitleSection"),
+  subtitleSelect: document.getElementById("subtitleSelect"),
+  mediaList: document.getElementById("mediaList"),
+  clearListBtn: document.getElementById("clearListBtn"),
+  openInBrowserBtn: document.getElementById("openInBrowserBtn"),
+  manualUrlInput: document.getElementById("manualUrlInput"),
+  manualSendBtn: document.getElementById("manualSendBtn"),
+  toast: document.getElementById("toast"),
+  changelogModal: document.getElementById("changelogModal"),
+  changelogBody: document.getElementById("changelogBody"),
+  closeChangelogBtn: document.getElementById("closeChangelogBtn")
+};
+
+let activeTab = null;
+let detectedPositionSec = 0;
+let capturedStreams = [];
+let capturedSubtitles = [];
+let lastTvStatus = null;
+
+function formatTime(sec) {
+  const s = Math.max(0, Math.floor(sec || 0));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  const pad = (n) => String(n).padStart(2, "0");
+  return h > 0 ? `${h}:${pad(m)}:${pad(r)}` : `${pad(m)}:${pad(r)}`;
+}
+
+function isYouTubeUrl(url = "") {
+  return /^https?:\/\/(www\.|m\.)?(youtube\.com\/(watch|shorts|live)|youtu\.be\/)/i.test(url);
+}
+
+function showToast(message, isError = false) {
+  els.toast.textContent = message;
+  els.toast.classList.toggle("toast-err", isError);
+  els.toast.classList.remove("hidden");
+  clearTimeout(showToast._timer);
+  showToast._timer = setTimeout(() => {
+    els.toast.classList.add("hidden");
+  }, 3000);
+}
+
+function getTvBaseUrl() {
+  const ip = els.tvIpInput.value.trim();
+  const port = els.tvPortInput.value.trim() || "8765";
+  if (!ip) return null;
+  if (ip.startsWith("http://") || ip.startsWith("https://")) {
+    return ip.replace(/\/+$/, "");
+  }
+  return `http://${ip}:${port}`;
+}
+
+async function saveSettings() {
+  await chrome.storage.local.set({
+    tvIp: els.tvIpInput.value.trim(),
+    tvPort: els.tvPortInput.value.trim() || "8765",
+    resumePos: els.resumePosCheck.checked,
+    pausePc: els.pausePcCheck.checked
+  });
+}
+
+async function loadSettings() {
+  const data = await chrome.storage.local.get({
+    tvIp: "",
+    tvPort: "8765",
+    resumePos: true,
+    pausePc: true
+  });
+  els.tvIpInput.value = data.tvIp;
+  els.tvPortInput.value = data.tvPort;
+  els.resumePosCheck.checked = data.resumePos;
+  els.pausePcCheck.checked = data.pausePc;
+}
+
+async function checkTvConnection() {
+  const base = getTvBaseUrl();
+  if (!base) {
+    els.statusDot.className = "dot dot-idle";
+    els.statusText.textContent = "TV IP adresini girin (TV ekranında yazar)";
+    els.remoteCard.classList.add("hidden");
+    return false;
+  }
+
+  els.statusDot.className = "dot dot-idle";
+  els.statusText.textContent = "Bağlanıyor...";
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2500);
+    const res = await fetch(`${base}/status`, { signal: controller.signal });
+    clearTimeout(timer);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    lastTvStatus = data;
+
+    els.statusDot.className = "dot dot-ok";
+    els.statusText.textContent = `Bağlı · ${data.deviceName || "Android TV"} (v${data.version || "?"})`;
+
+    if (data.playing) {
+      els.remoteCard.classList.remove("hidden");
+      els.remoteTitle.textContent = data.title || "TV'de Oynatılıyor";
+      const pos = formatTime(data.positionSec);
+      const dur = data.durationSec > 0 ? ` / ${formatTime(data.durationSec)}` : "";
+      els.remoteTime.textContent = `${pos}${dur}`;
+    } else {
+      els.remoteCard.classList.add("hidden");
+    }
+    return true;
+  } catch (err) {
+    lastTvStatus = null;
+    els.statusDot.className = "dot dot-err";
+    els.statusText.textContent = "TV'ye ulaşılamadı (uygulama açık mı?)";
+    els.remoteCard.classList.add("hidden");
+    return false;
+  }
+}
+
+async function probeActiveTabVideo() {
+  if (!activeTab?.id) return { currentTime: 0, directSrc: null };
+  try {
+    const results = await chrome.scripting.executeScript({
+      target: { tabId: activeTab.id, allFrames: true },
+      func: () => {
+        const videos = Array.from(document.querySelectorAll("video")).filter(
+          (v) => (v.videoWidth > 0 && v.videoHeight > 0) || (!v.paused && v.readyState > 1)
+        );
+        if (!videos.length) return null;
+        // Öncelik: oynayan video, yoksa en büyük/süresi en uzun video
+        videos.sort((a, b) => {
+          const aPlaying = !a.paused && !a.ended && a.readyState > 1 ? 1 : 0;
+          const bPlaying = !b.paused && !b.ended && b.readyState > 1 ? 1 : 0;
+          if (bPlaying !== aPlaying) return bPlaying - aPlaying;
+          return (b.duration || 0) - (a.duration || 0);
+        });
+        const v = videos[0];
+        const src = v.currentSrc || v.src || "";
+        const hasVideoTrack = v.videoWidth > 0 && v.videoHeight > 0;
+        return {
+          currentTime: Number.isFinite(v.currentTime) ? Math.floor(v.currentTime) : 0,
+          duration: Number.isFinite(v.duration) ? Math.floor(v.duration) : 0,
+          directSrc: hasVideoTrack && src.startsWith("http") ? src : null
+        };
+      }
+    });
+
+    let best = { currentTime: 0, duration: 0, directSrc: null };
+    for (const r of results) {
+      const val = r.result;
+      if (!val) continue;
+      if (val.currentTime > best.currentTime || (val.duration > best.duration && best.currentTime === 0)) {
+        best = val;
+      }
+    }
+    return best;
+  } catch {
+    return { currentTime: 0, duration: 0, directSrc: null };
+  }
+}
+
+async function pauseVideosInActiveTab() {
+  if (!activeTab?.id) return;
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId: activeTab.id, allFrames: true },
+      func: () => {
+        document.querySelectorAll("video").forEach((v) => {
+          try { v.pause(); } catch (_) {}
+        });
+      }
+    });
+  } catch (_) {}
+}
+
+async function sendToTv(payload) {
+  const base = getTvBaseUrl();
+  if (!base) {
+    showToast("Önce TV IP adresini girin!", true);
+    els.tvIpInput.focus();
+    return;
+  }
+
+  await saveSettings();
+
+  const selectedSubUrl = els.subtitleSelect.value;
+  const subtitles = [];
+  if (selectedSubUrl) {
+    const sub = capturedSubtitles.find((s) => s.url === selectedSubUrl);
+    subtitles.push({
+      url: selectedSubUrl,
+      label: sub?.label || "Altyazı",
+      lang: "tr"
+    });
+  }
+
+  const body = {
+    url: payload.url,
+    pageUrl: activeTab?.url || "",
+    title: payload.title || activeTab?.title || "Video",
+    kind: payload.kind || "",
+    positionSec: els.resumePosCheck.checked ? Math.floor(detectedPositionSec || 0) : 0,
+    headers: payload.headers || {},
+    subtitles,
+    isYouTube: Boolean(payload.isYouTube)
+  };
+
+  try {
+    const res = await fetch(`${base}/play`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.ok === false) {
+      throw new Error(data.error || `HTTP ${res.status}`);
+    }
+
+    if (els.pausePcCheck.checked) {
+      await pauseVideosInActiveTab();
+    }
+
+    showToast("TV'ye gönderildi! Artık PC'yi kapatabilirsin.");
+    setTimeout(checkTvConnection, 900);
+  } catch (err) {
+    showToast(`Gönderilemedi: ${err.message}`, true);
+  }
+}
+
+async function openCurrentTabInTvBrowser() {
+  const base = getTvBaseUrl();
+  if (!base) {
+    showToast("Önce TV IP adresini girin!", true);
+    els.tvIpInput.focus();
+    return;
+  }
+  const pageUrl = activeTab?.url || "";
+  if (!pageUrl.startsWith("http://") && !pageUrl.startsWith("https://")) {
+    showToast("Bu sekme geçerli bir web sayfası değil.", true);
+    return;
+  }
+
+  await saveSettings();
+
+  try {
+    const res = await fetch(`${base}/open-url`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url: pageUrl })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.ok === false) {
+      throw new Error(data.error || `HTTP ${res.status}`);
+    }
+    if (els.pausePcCheck.checked) {
+      await pauseVideosInActiveTab();
+    }
+    showToast("Sayfa TV tarayıcısında açıldı! Artık PC'yi kapatabilirsin.");
+  } catch (err) {
+    showToast(`TV tarayıcısında açılamadı: ${err.message}`, true);
+  }
+}
+
+async function sendRemoteControl(action) {
+  const base = getTvBaseUrl();
+  if (!base) return;
+  let body = { action };
+
+  if (action === "seek_back" || action === "seek_fwd") {
+    const cur = lastTvStatus?.positionSec || 0;
+    const delta = action === "seek_fwd" ? 15 : -15;
+    body = { action: "seek", positionSec: Math.max(0, cur + delta) };
+  }
+
+  try {
+    await fetch(`${base}/control`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    });
+    setTimeout(checkTvConnection, 350);
+  } catch (err) {
+    showToast(`Kumanda hatası: ${err.message}`, true);
+  }
+}
+
+function renderSubtitles() {
+  els.subtitleSelect.innerHTML = `<option value="">Altyazı gönderme</option>`;
+  if (!capturedSubtitles.length) {
+    els.subtitleSection.classList.add("hidden");
+    return;
+  }
+  els.subtitleSection.classList.remove("hidden");
+  capturedSubtitles.forEach((sub, idx) => {
+    const opt = document.createElement("option");
+    opt.value = sub.url;
+    opt.textContent = sub.label || `Altyazı ${idx + 1}`;
+    if (idx === 0) opt.selected = true;
+    els.subtitleSelect.appendChild(opt);
+  });
+}
+
+function renderMediaList(domDirectSrc) {
+  els.mediaList.innerHTML = "";
+  const items = [];
+
+  if (activeTab?.url && isYouTubeUrl(activeTab.url)) {
+    items.push({
+      isYouTube: true,
+      kind: "YOUTUBE",
+      title: activeTab.title?.replace(/\s*-\s*YouTube$/i, "") || "YouTube Videosu",
+      url: activeTab.url,
+      headers: {}
+    });
+  }
+
+  for (const s of capturedStreams) {
+    items.push({
+      isYouTube: false,
+      isMaster: Boolean(s.isMaster),
+      kind: s.kind,
+      title: extractShortLabel(s.url),
+      url: s.url,
+      headers: s.headers || {}
+    });
+  }
+
+  if (domDirectSrc && !items.some((i) => i.url === domDirectSrc)) {
+    items.push({
+      isYouTube: false,
+      kind: "VIDEO",
+      title: extractShortLabel(domDirectSrc),
+      url: domDirectSrc,
+      headers: { Referer: activeTab?.url || "" }
+    });
+  }
+
+  if (!items.length) {
+    els.mediaList.innerHTML = `
+      <div class="empty-state">
+        Bu sekmede henüz video akışı yakalanmadı.<br/>
+        Videoyu <strong>1–2 saniye oynatıp</strong> tekrar açın veya aşağıdan manuel link yapıştırın.
+      </div>
+    `;
+    return;
+  }
+
+  for (const item of items) {
+    const row = document.createElement("div");
+    row.className = "media-item";
+
+    const badgeClass =
+      item.kind === "YOUTUBE"
+        ? "badge-yt"
+        : item.kind === "HLS"
+        ? "badge-hls"
+        : item.kind === "DASH"
+        ? "badge-dash"
+        : "";
+
+    const headerCount = Object.keys(item.headers || {}).length;
+    const hdrBadge = headerCount > 0 ? `<span class="badge badge-hdr">+${headerCount} header</span>` : "";
+    const masterBadge = item.isMaster ? `<span class="badge badge-master">★ Ana Akış</span>` : "";
+
+    row.innerHTML = `
+      <div class="media-info">
+        <div class="media-badges">
+          <span class="badge ${badgeClass}">${item.kind}</span>
+          ${masterBadge}
+          ${hdrBadge}
+        </div>
+        <div class="media-title" title="${escapeHtml(item.title)}">${escapeHtml(item.title)}</div>
+        <div class="media-url" title="${escapeHtml(item.url)}">${escapeHtml(item.url)}</div>
+      </div>
+      <button class="btn-primary ${item.isYouTube ? "btn-yt" : ""}">TV'de Aç</button>
+    `;
+
+    row.querySelector("button").addEventListener("click", () => {
+      sendToTv({
+        url: item.url,
+        title: item.isYouTube ? item.title : activeTab?.title || item.title,
+        kind: item.kind,
+        headers: item.headers,
+        isYouTube: item.isYouTube
+      });
+    });
+
+    els.mediaList.appendChild(row);
+  }
+}
+
+function extractShortLabel(url) {
+  try {
+    const u = new URL(url);
+    const parts = u.pathname.split("/").filter(Boolean);
+    const tail = parts[parts.length - 1] || u.hostname;
+    return `${u.hostname} / ${tail}`;
+  } catch {
+    return url;
+  }
+}
+
+function escapeHtml(str = "") {
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function renderChangelog() {
+  els.versionBadge.textContent = `v${APP_VERSION} · 📜`;
+  els.changelogBody.innerHTML = CHANGELOG.map(
+    (entry) => `
+      <div class="changelog-entry">
+        <h4>v${entry.version} — ${entry.date}</h4>
+        <ul>
+          ${entry.changes.map((c) => `<li>${escapeHtml(c)}</li>`).join("")}
+        </ul>
+      </div>
+    `
+  ).join("");
+}
+
+async function init() {
+  renderChangelog();
+  await loadSettings();
+
+  const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+  activeTab = tabs[0] || null;
+
+  if (!activeTab?.url || (!activeTab.url.startsWith("http://") && !activeTab.url.startsWith("https://"))) {
+    els.openInBrowserBtn.disabled = true;
+  }
+
+  const [probe, mediaState] = await Promise.all([
+    probeActiveTabVideo(),
+    activeTab?.id
+      ? chrome.runtime.sendMessage({ type: "GET_TAB_MEDIA", tabId: activeTab.id })
+      : Promise.resolve({ streams: [], subtitles: [] })
+  ]);
+
+  detectedPositionSec = probe.currentTime || 0;
+  els.detectedTime.textContent = formatTime(detectedPositionSec);
+
+  capturedStreams = mediaState?.streams || [];
+  capturedSubtitles = mediaState?.subtitles || [];
+
+  renderSubtitles();
+  renderMediaList(probe.directSrc);
+  checkTvConnection();
+}
+
+// Event listeners
+els.testConnBtn.addEventListener("click", async () => {
+  await saveSettings();
+  checkTvConnection();
+});
+
+els.tvIpInput.addEventListener("change", saveSettings);
+els.tvPortInput.addEventListener("change", saveSettings);
+els.resumePosCheck.addEventListener("change", saveSettings);
+els.pausePcCheck.addEventListener("change", saveSettings);
+
+els.openInBrowserBtn.addEventListener("click", openCurrentTabInTvBrowser);
+
+els.clearListBtn.addEventListener("click", async () => {
+  if (!activeTab?.id) return;
+  await chrome.runtime.sendMessage({ type: "CLEAR_TAB_MEDIA", tabId: activeTab.id });
+  capturedStreams = [];
+  capturedSubtitles = [];
+  renderSubtitles();
+  renderMediaList(null);
+  showToast("Liste temizlendi.");
+});
+
+els.manualSendBtn.addEventListener("click", () => {
+  const url = els.manualUrlInput.value.trim();
+  if (!url) {
+    showToast("Lütfen geçerli bir video linki girin.", true);
+    return;
+  }
+  sendToTv({
+    url,
+    title: extractShortLabel(url),
+    headers: {},
+    isYouTube: isYouTubeUrl(url)
+  });
+});
+
+document.querySelectorAll(".btn-remote").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    sendRemoteControl(btn.dataset.action);
+  });
+});
+
+els.versionBadge.addEventListener("click", () => {
+  els.changelogModal.classList.remove("hidden");
+});
+
+els.closeChangelogBtn.addEventListener("click", () => {
+  els.changelogModal.classList.add("hidden");
+});
+
+els.changelogModal.addEventListener("click", (e) => {
+  if (e.target === els.changelogModal) {
+    els.changelogModal.classList.add("hidden");
+  }
+});
+
+init();

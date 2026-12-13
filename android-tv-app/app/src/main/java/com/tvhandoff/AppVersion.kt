@@ -1,0 +1,91 @@
+package com.tvhandoff
+
+data class ChangelogEntry(
+    val version: String,
+    val date: String,
+    val changes: List<String>
+)
+
+object AppVersion {
+    const val VERSION = "1.3.2"
+
+    val CHANGELOG = listOf(
+        ChangelogEntry(
+            version = "1.3.2",
+            date = "2026-12-14",
+            changes = listOf(
+                "v1.3.0–v1.3.1 ile eklenen Sezon Kuyruğu (POST /playlist), bölüm geçiş kartı ve TV içi StreamResolver yapılandırmaları geri alındı; kararlı v1.2.0 yapısına dönüldü."
+            )
+        ),
+        ChangelogEntry(
+            version = "1.3.1",
+            date = "2026-12-14",
+            changes = listOf(
+                "StreamResolver'da VAST/VPAID/pre-roll reklam istekleri engellendi ve gizli WebView sesi susturuldu.",
+                "Pre-roll .mp4 reklamlarının asıl bölümün önüne geçmesini önlemek için HLS ana akış önceliği ve 'Reklamı Geç / Skip' otomatik tıklama eklendi."
+            )
+        ),
+        ChangelogEntry(
+            version = "1.3.0",
+            date = "2026-12-14",
+            changes = listOf(
+                "Sezon Kuyruğu (POST /playlist) ve TV içi arka plan StreamResolver (WebView) eklendi: PC kapalıyken bile bölümler arası taze akış çözülerek geçiş yapılır.",
+                "Bölüm bittiğinde isteğe bağlı 'Sonraki Bölüme Geç' kartı ve TV kumandasında Yukarı (▲) tuşuyla tüm bölüm listesi açma eklendi.",
+                "Ana ekrana aktif sezon kuyruğuna devam etme butonu eklendi."
+            )
+        ),
+        ChangelogEntry(
+            version = "1.2.0",
+            date = "2026-12-13",
+            changes = listOf(
+                "POST /open-url uç noktası eklendi: Chrome'dan gönderilen sayfa linkleri doğrudan TV'deki Yandex Browser TV (yoksa diğer tarayıcı) üzerinden açılır.",
+                "HTTP 403 site engeli durumunda kullanıcıya TV Tarayıcısında Aç önerisi gösterilmeye başlandı."
+            )
+        ),
+        ChangelogEntry(
+            version = "1.1.0",
+            date = "2026-12-13",
+            changes = listOf(
+                "Varsayılan olarak desteklenen en yüksek çözünürlük ve bit hızı seçimi etkinleştirildi.",
+                "Varsayılan ses ve altyazı dili mevcutsa otomatik Türkçe (tr) olarak seçilmeye başlandı.",
+                "Seçilen video çözünürlüğü ve ses dili loglanmaya başlandı."
+            )
+        ),
+        ChangelogEntry(
+            version = "1.0.3",
+            date = "2026-12-13",
+            changes = listOf(
+                "ExoPlayer HTTP motoru OkHttpDataSource (HTTP/2 + modern TLS) ile değiştirildi; Cloudflare korumalı akışlardaki HTTP 403 hatası giderildi.",
+                "Referer mevcutken eksik kalan Origin ve Accept-Language başlıkları otomatik eklenmeye başlandı.",
+                "Oynatma hatalarında tam HTTP durum kodu, URL ve sunucu yanıtı loglanmaya başlandı."
+            )
+        ),
+        ChangelogEntry(
+            version = "1.0.2",
+            date = "2026-12-13",
+            changes = listOf(
+                "Uzantısız HLS/DASH akışları (.php vb.) için medya türü desteği eklendi.",
+                "Iframe oynatıcıları için otomatik Referer/Origin ve Accept başlık fallback'i eklendi (HTTP 403 düzeltmesi)."
+            )
+        ),
+        ChangelogEntry(
+            version = "1.0.1",
+            date = "2026-12-13",
+            changes = listOf(
+                "Hata düzeltmesi: /status sorgusunda ExoPlayer'a arka plan thread'inden erişilmesi kaynaklı çökme giderildi."
+            )
+        ),
+        ChangelogEntry(
+            version = "1.0.0",
+            date = "2026-12-13",
+            changes = listOf(
+                "İlk sürüm: Yerel ağ üzerinden doğrudan video akışı alıcı sunucusu (port 8765).",
+                "Media3 ExoPlayer ile donanım hızlandırmalı 4K/60fps HLS (.m3u8), DASH (.mpd) ve MP4 oynatma.",
+                "Referer, Origin, User-Agent ve Cookie başlıklarıyla korumalı video akışlarına tam destek.",
+                "Altyazı (.vtt / .srt) ve kaldığın saniyeden başlatma desteği.",
+                "YouTube linklerini doğrudan SmartTube veya YouTube TV uygulamasında açma.",
+                "Oynatma başladıktan sonra PC kapatılsa dahi kesintisiz devam."
+            )
+        )
+    )
+}
