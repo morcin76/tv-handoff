@@ -22,6 +22,15 @@ const els = {
   clearQueueBtn: document.getElementById("clearQueueBtn"),
   sendQueueBtn: document.getElementById("sendQueueBtn"),
   appendQueueBtn: document.getElementById("appendQueueBtn"),
+  autoNextToggle: document.getElementById("autoNextToggle"),
+  autoNextBody: document.getElementById("autoNextBody"),
+  autoNextStatus: document.getElementById("autoNextStatus"),
+  scanNextPagesBtn: document.getElementById("scanNextPagesBtn"),
+  addCurrentPageBtn: document.getElementById("addCurrentPageBtn"),
+  pageQueueList: document.getElementById("pageQueueList"),
+  pageQueueFooter: document.getElementById("pageQueueFooter"),
+  triggerNextPageBtn: document.getElementById("triggerNextPageBtn"),
+  clearPageQueueBtn: document.getElementById("clearPageQueueBtn"),
   subtitleSection: document.getElementById("subtitleSection"),
   subtitleSelect: document.getElementById("subtitleSelect"),
   mediaList: document.getElementById("mediaList"),
@@ -43,6 +52,15 @@ let lastTvStatus = null;
 let streamQueue = [];
 let showAllStreams = false;
 let lastDomDirectSrc = null;
+let autoNextState = {
+  enabled: false,
+  tvBaseUrl: "",
+  sourceTabId: null,
+  pageQueue: [],
+  pausePc: true,
+  pendingHandoff: null,
+  statusText: ""
+};
 
 function formatTime(sec) {
   const s = Math.max(0, Math.floor(sec || 0));
@@ -349,6 +367,7 @@ async function sendQueueToTv(append = false) {
         ? `${streamQueue.length} bölüm TV kuyruğunun sonuna eklendi!`
         : `${streamQueue.length} bölümlük kuyruk TV'ye gönderildi! PC'yi kapatabilirsin.`
     );
+    await syncAutoNextContext();
     setTimeout(checkTvConnection, 900);
   } catch (err) {
     showToast(`Kuyruk gönderilemedi: ${err.message}`, true);
@@ -394,6 +413,7 @@ async function sendToTv(payload) {
     }
 
     showToast("TV'ye gönderildi! Artık PC'yi kapatabilirsin.");
+    await syncAutoNextContext();
     setTimeout(checkTvConnection, 900);
   } catch (err) {
     showToast(`Gönderilemedi: ${err.message}`, true);
@@ -635,10 +655,216 @@ function renderChangelog() {
   ).join("");
 }
 
+async function loadAutoNextState() {
+  try {
+    const state = await chrome.runtime.sendMessage({ type: "GET_AUTO_NEXT_STATE" });
+    if (state) autoNextState = state;
+  } catch (_) {}
+  renderAutoNext();
+}
+
+async function updateAutoNext(patch) {
+  try {
+    const state = await chrome.runtime.sendMessage({
+      type: "UPDATE_AUTO_NEXT_STATE",
+      patch
+    });
+    if (state) autoNextState = state;
+  } catch (_) {}
+  renderAutoNext();
+}
+
+async function syncAutoNextContext() {
+  const base = getTvBaseUrl();
+  if (!base) return;
+  await updateAutoNext({
+    tvBaseUrl: base,
+    sourceTabId: activeTab?.id ?? autoNextState.sourceTabId,
+    pausePc: els.pausePcCheck.checked
+  });
+}
+
+function renderAutoNext() {
+  const enabled = Boolean(autoNextState.enabled);
+  const queue = Array.isArray(autoNextState.pageQueue) ? autoNextState.pageQueue : [];
+
+  els.autoNextToggle.checked = enabled;
+  const showBody = enabled || queue.length > 0;
+  els.autoNextBody.classList.toggle("hidden", !showBody);
+
+  if (autoNextState.pendingHandoff) {
+    els.autoNextStatus.textContent = `⏳ Taze akış bekleniyor: ${autoNextState.pendingHandoff.title}`;
+  } else if (autoNextState.statusText) {
+    els.autoNextStatus.textContent = autoNextState.statusText;
+  } else if (enabled && queue.length > 0) {
+    els.autoNextStatus.textContent = `Hazır · TV bölümü bitirince sıradaki açılacak (${queue.length} bölüm)`;
+  } else if (enabled) {
+    els.autoNextStatus.textContent = "Açık · Sayfadan bölümleri tarayın veya manuel ekleyin.";
+  } else {
+    els.autoNextStatus.textContent = "Kapalı · Açtığınızda bölüm bitince sıradaki otomatik yüklenir.";
+  }
+
+  els.pageQueueList.innerHTML = "";
+  if (!queue.length) {
+    els.pageQueueFooter.classList.add("hidden");
+    return;
+  }
+
+  els.pageQueueFooter.classList.remove("hidden");
+  queue.forEach((item, idx) => {
+    const row = document.createElement("div");
+    row.className = "queue-item";
+    row.innerHTML = `
+      <span class="queue-idx">${idx + 1}.</span>
+      <span class="queue-item-title" title="${escapeHtml(item.url)}">${escapeHtml(item.title || item.url)}</span>
+      <div class="queue-item-btns">
+        ${idx > 0 ? `<button class="btn-q-mini" data-act="up" title="Yukarı">↑</button>` : ""}
+        ${idx < queue.length - 1 ? `<button class="btn-q-mini" data-act="down" title="Aşağı">↓</button>` : ""}
+        <button class="btn-q-mini btn-q-del" data-act="del" title="Kaldır">✕</button>
+      </div>
+    `;
+    row.querySelectorAll("button").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const nextList = [...queue];
+        const act = btn.dataset.act;
+        if (act === "up" && idx > 0) {
+          [nextList[idx - 1], nextList[idx]] = [nextList[idx], nextList[idx - 1]];
+        } else if (act === "down" && idx < nextList.length - 1) {
+          [nextList[idx + 1], nextList[idx]] = [nextList[idx], nextList[idx + 1]];
+        } else if (act === "del") {
+          nextList.splice(idx, 1);
+        }
+        await updateAutoNext({ pageQueue: nextList });
+      });
+    });
+    els.pageQueueList.appendChild(row);
+  });
+}
+
+async function scanNextEpisodePagesInActiveTab() {
+  if (!activeTab?.id || !activeTab.url?.startsWith("http")) {
+    showToast("Önce geçerli bir dizi/bölüm sayfası açın.", true);
+    return;
+  }
+
+  try {
+    const results = await chrome.scripting.executeScript({
+      target: { tabId: activeTab.id, allFrames: false },
+      func: () => {
+        const currentUrl = new URL(window.location.href);
+        const currentClean = `${currentUrl.origin}${currentUrl.pathname}`.replace(/\/+$/, "");
+
+        function parseEp(urlStr) {
+          const path = urlStr.toLowerCase();
+          let m = path.match(/s(\d{1,2})e(\d{1,3})/i);
+          if (m) return { season: parseInt(m[1], 10), ep: parseInt(m[2], 10) };
+          m = path.match(/(\d{1,2})-?sezon[^/]*?(\d{1,3})-?bolum/i);
+          if (m) return { season: parseInt(m[1], 10), ep: parseInt(m[2], 10) };
+          m = path.match(/(\d{1,3})-?bolum/i) || path.match(/bolum-?(\d{1,3})/i);
+          if (m) return { season: null, ep: parseInt(m[1], 10) };
+          m = path.match(/episode[-_]?(\d{1,3})/i) || path.match(/(\d{1,3})x(\d{1,3})/i);
+          if (m) return { season: m[2] ? parseInt(m[1], 10) : null, ep: parseInt(m[2] || m[1], 10) };
+          return null;
+        }
+
+        const curInfo = parseEp(currentUrl.pathname);
+        const anchors = Array.from(document.querySelectorAll("a[href]"));
+        const numericMatches = [];
+        let explicitNext = null;
+        const seen = new Set([currentClean]);
+
+        for (const a of anchors) {
+          let href;
+          try {
+            href = new URL(a.getAttribute("href"), currentUrl.href);
+          } catch {
+            continue;
+          }
+          if (href.origin !== currentUrl.origin) continue;
+          if (!href.protocol.startsWith("http")) continue;
+          const clean = `${href.origin}${href.pathname}`.replace(/\/+$/, "");
+          if (!clean || seen.has(clean)) continue;
+          if (/(login|register|giris|kayit|yorum|comment|kategori|category|etiket|tag|profil|ara|search)/i.test(href.pathname)) {
+            continue;
+          }
+
+          const text = (a.textContent || a.getAttribute("title") || a.getAttribute("aria-label") || "")
+            .replace(/\s+/g, " ")
+            .trim();
+          const rel = (a.getAttribute("rel") || "").toLowerCase();
+
+          if (
+            !explicitNext &&
+            (rel === "next" ||
+              /^(sonraki\s*bölüm|sonraki|next\s*episode|next\s*ep|next)$/i.test(text) ||
+              /(sonraki\s*bölüm|next\s*episode)/i.test(text))
+          ) {
+            explicitNext = {
+              url: href.href,
+              title: text && !/^sonraki|^next/i.test(text) ? text : `Sonraki Bölüm (${href.pathname.split("/").filter(Boolean).pop() || ""})`
+            };
+          }
+
+          if (curInfo) {
+            const epInfo = parseEp(href.pathname);
+            if (!epInfo) continue;
+            if (curInfo.season !== null && epInfo.season !== null && epInfo.season !== curInfo.season) {
+              continue;
+            }
+            if (epInfo.ep > curInfo.ep) {
+              seen.add(clean);
+              numericMatches.push({
+                ep: epInfo.ep,
+                url: href.href,
+                title: text && text.length <= 80 ? text : `Bölüm ${epInfo.ep}`
+              });
+            }
+          }
+        }
+
+        if (numericMatches.length > 0) {
+          numericMatches.sort((a, b) => a.ep - b.ep);
+          return numericMatches.slice(0, 12).map(({ url, title }) => ({ url, title }));
+        }
+        return explicitNext ? [explicitNext] : [];
+      }
+    });
+
+    const found = results?.[0]?.result || [];
+    if (!found.length) {
+      showToast("Bu sayfada sonraki bölüm linki bulunamadı.", true);
+      return;
+    }
+
+    const existing = Array.isArray(autoNextState.pageQueue) ? [...autoNextState.pageQueue] : [];
+    let added = 0;
+    for (const item of found) {
+      if (!existing.some((x) => x.url === item.url)) {
+        existing.push(item);
+        added++;
+      }
+    }
+
+    await updateAutoNext({
+      enabled: true,
+      tvBaseUrl: getTvBaseUrl() || autoNextState.tvBaseUrl,
+      sourceTabId: activeTab.id,
+      pausePc: els.pausePcCheck.checked,
+      pageQueue: existing,
+      statusText: `${existing.length} bölüm sırada (TV bitirince otomatik açılır)`
+    });
+
+    showToast(added > 0 ? `${added} sonraki bölüm sıraya eklendi!` : "Bulunan bölümler zaten sırada.");
+  } catch (err) {
+    showToast(`Sayfa taranamadı: ${err.message}`, true);
+  }
+}
+
 async function init() {
   renderChangelog();
   await loadSettings();
   await loadQueue();
+  await loadAutoNextState();
 
   const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
   activeTab = tabs[0] || null;
@@ -686,6 +912,72 @@ els.clearQueueBtn.addEventListener("click", async () => {
 
 els.sendQueueBtn.addEventListener("click", () => sendQueueToTv(false));
 els.appendQueueBtn.addEventListener("click", () => sendQueueToTv(true));
+
+els.autoNextToggle.addEventListener("change", async () => {
+  await updateAutoNext({
+    enabled: els.autoNextToggle.checked,
+    tvBaseUrl: getTvBaseUrl() || autoNextState.tvBaseUrl,
+    sourceTabId: activeTab?.id ?? autoNextState.sourceTabId,
+    pausePc: els.pausePcCheck.checked,
+    statusText: ""
+  });
+});
+
+els.scanNextPagesBtn.addEventListener("click", scanNextEpisodePagesInActiveTab);
+
+els.addCurrentPageBtn.addEventListener("click", async () => {
+  if (!activeTab?.url?.startsWith("http")) {
+    showToast("Bu sekme geçerli bir web sayfası değil.", true);
+    return;
+  }
+  const existing = Array.isArray(autoNextState.pageQueue) ? [...autoNextState.pageQueue] : [];
+  if (existing.some((x) => x.url === activeTab.url)) {
+    showToast("Bu sayfa zaten sırada.");
+    return;
+  }
+  existing.push({
+    url: activeTab.url,
+    title: (activeTab.title || activeTab.url).trim()
+  });
+  await updateAutoNext({
+    enabled: true,
+    tvBaseUrl: getTvBaseUrl() || autoNextState.tvBaseUrl,
+    sourceTabId: activeTab.id,
+    pausePc: els.pausePcCheck.checked,
+    pageQueue: existing
+  });
+  showToast(`Sayfa sıraya eklendi (${existing.length})`);
+});
+
+els.triggerNextPageBtn.addEventListener("click", async () => {
+  const base = getTvBaseUrl();
+  if (!base) {
+    showToast("Önce TV IP adresini girin!", true);
+    return;
+  }
+  await updateAutoNext({
+    enabled: true,
+    tvBaseUrl: base,
+    sourceTabId: activeTab?.id ?? autoNextState.sourceTabId,
+    pausePc: els.pausePcCheck.checked
+  });
+  const res = await chrome.runtime.sendMessage({ type: "TRIGGER_NEXT_PAGE_NOW" });
+  if (res?.ok) {
+    showToast(`Yükleniyor: ${res.item?.title || "Sonraki bölüm"}`);
+    await loadAutoNextState();
+  } else {
+    showToast(res?.error || "Sıradaki bölüm başlatılamadı.", true);
+  }
+});
+
+els.clearPageQueueBtn.addEventListener("click", async () => {
+  await updateAutoNext({
+    pageQueue: [],
+    pendingHandoff: null,
+    statusText: ""
+  });
+  showToast("Sayfa kuyruğu temizlendi.");
+});
 
 els.clearListBtn.addEventListener("click", async () => {
   if (!activeTab?.id) return;

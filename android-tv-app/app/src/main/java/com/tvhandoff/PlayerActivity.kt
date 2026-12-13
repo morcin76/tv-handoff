@@ -298,6 +298,10 @@ class PlayerActivity : AppCompatActivity(), PlayerController {
                         playNextInQueue(auto = true)
                     } else {
                         PlaybackState.playbackEnded = true
+                        tvOverlayTitle.text = "Bölüm bitti"
+                        tvOverlayHint.text = "PC'de Oto-Sonraki Bölüm açıksa sıradaki bölüm otomatik yüklenecek"
+                        overlayHeader.animate().cancel()
+                        overlayHeader.alpha = 1f
                     }
                 }
                 PlaybackState.notifyChanged()
@@ -416,7 +420,10 @@ class PlayerActivity : AppCompatActivity(), PlayerController {
             "seek" -> p.seekTo(positionSec.coerceAtLeast(0L) * 1000L)
             "next" -> playNextInQueue(auto = false)
             "prev" -> playPrevInQueue()
-            "stop" -> finish()
+            "stop" -> {
+                PlaybackState.playbackEnded = false
+                finish()
+            }
         }
     }
 

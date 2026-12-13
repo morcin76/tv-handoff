@@ -7,9 +7,17 @@ data class ChangelogEntry(
 )
 
 object AppVersion {
-    const val VERSION = "1.4.0"
+    const val VERSION = "1.5.0"
 
     val CHANGELOG = listOf(
+        ChangelogEntry(
+            version = "1.5.0",
+            date = "2026-12-14",
+            changes = listOf(
+                "Faz 2 — Model B (Oto-Sonraki Bölüm) uyumu: Bölüm doğal olarak bittiğinde TV ekranında bilgi kartı gösterilir ve /status üzerinden bitiş sinyali bildirilir.",
+                "Manuel durdurma (stop) durumunda bitiş sinyali sıfırlanarak istenmeyen otomatik geçiş engellenir."
+            )
+        ),
         ChangelogEntry(
             version = "1.4.0",
             date = "2026-12-14",

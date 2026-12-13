@@ -1,13 +1,14 @@
 {
   "manifest_version": 3,
   "name": "TV Handoff",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Chrome'daki videoyu ekran yansıtmadan, kayıpsız 60fps/4K olarak Android TV'ye devreder. PC kapanınca TV'de devam eder.",
   "permissions": [
     "webRequest",
     "tabs",
     "storage",
-    "scripting"
+    "scripting",
+    "alarms"
   ],
   "host_permissions": [
     "<all_urls>"

@@ -1,6 +1,15 @@
-const APP_VERSION = "1.4.0";
+const APP_VERSION = "1.5.0";
 
 const CHANGELOG = [
+  {
+    version: "1.5.0",
+    date: "2026-12-14",
+    changes: [
+      "Faz 2 — Model B 'Oto-Sonraki Bölüm (PC Açıkken)' eklendi: TV'de bölüm bitince Chrome gerçek sekmede sıradaki bölüm sayfasını açıp taze akışı otomatik TV'ye gönderir (token süresi dolmaz, Cloudflare/reklam engeline takılmaz).",
+      "Açık sekmeden tek tıkla sonraki bölüm linklerini toplayan '🔍 Sayfadan Bölümleri Tara' ve manuel '+ Bu Sayfayı Ekle' / '⏭ Sıradakini Şimdi Aç' kontrolleri eklendi.",
+      "Model A (PC kapalıyken kuyruk) + Model B (PC açıkken taze link) hibrit olarak birlikte çalışır."
+    ]
+  },
   {
     version: "1.4.0",
     date: "2026-12-14",

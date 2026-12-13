@@ -83,6 +83,32 @@
       </div>
     </section>
 
+    <!-- Model B: Oto-Sonraki Bölüm (PC Açıkken — Taze Link) -->
+    <section id="autoNextCard" class="card autonext-card">
+      <div class="row-between">
+        <div class="autonext-header">
+          <span class="autonext-title">🔄 Oto-Sonraki Bölüm</span>
+          <span class="autonext-sub">PC açıkken taze link</span>
+        </div>
+        <label class="switch" title="TV'de bölüm bitince sıradaki bölüm sayfasını açıp taze akışı gönder">
+          <input id="autoNextToggle" type="checkbox" />
+          <span class="slider"></span>
+        </label>
+      </div>
+      <div id="autoNextBody" class="autonext-body hidden">
+        <div id="autoNextStatus" class="autonext-status"></div>
+        <div class="autonext-tools">
+          <button id="scanNextPagesBtn" class="btn-ghost btn-sm autonext-tool-btn">🔍 Sayfadan Bölümleri Tara</button>
+          <button id="addCurrentPageBtn" class="btn-ghost btn-sm autonext-tool-btn">+ Bu Sayfayı Ekle</button>
+        </div>
+        <div id="pageQueueList" class="queue-list"></div>
+        <div id="pageQueueFooter" class="queue-actions hidden">
+          <button id="triggerNextPageBtn" class="btn-primary queue-send-btn">⏭ Sıradakini Şimdi Aç</button>
+          <button id="clearPageQueueBtn" class="btn-ghost btn-sm">Temizle</button>
+        </div>
+      </div>
+    </section>
+
     <!-- Altyazı Seçimi (varsa görünür) -->
     <section id="subtitleSection" class="card subtitle-card hidden">
       <label for="subtitleSelect" class="field-label">Yakalanan Altyazı</label>

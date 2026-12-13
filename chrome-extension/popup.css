@@ -446,6 +446,104 @@ input:focus, select:focus {
   border-color: #3b82f666;
 }
 
+.autonext-card {
+  border-color: #6366f144;
+  background: #121830;
+}
+
+.autonext-header {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.autonext-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #e0e7ff;
+}
+
+.autonext-sub {
+  font-size: 10.5px;
+  color: #818cf8;
+}
+
+.switch {
+  position: relative;
+  display: inline-block;
+  width: 36px;
+  height: 20px;
+  flex-shrink: 0;
+}
+
+.switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.slider {
+  position: absolute;
+  cursor: pointer;
+  inset: 0;
+  background: #1e293b;
+  border: 1px solid #334155;
+  border-radius: 999px;
+  transition: 0.2s;
+}
+
+.slider:before {
+  position: absolute;
+  content: "";
+  height: 14px;
+  width: 14px;
+  left: 2px;
+  bottom: 2px;
+  background: #94a3b8;
+  border-radius: 50%;
+  transition: 0.2s;
+}
+
+.switch input:checked + .slider {
+  background: #4f46e5;
+  border-color: #6366f1;
+}
+
+.switch input:checked + .slider:before {
+  transform: translateX(16px);
+  background: #fff;
+}
+
+.autonext-body {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.autonext-status {
+  font-size: 11px;
+  color: #a5b4fc;
+  line-height: 1.35;
+}
+
+.autonext-tools {
+  display: flex;
+  gap: 6px;
+}
+
+.autonext-tool-btn {
+  flex: 1;
+  padding: 5px 6px;
+  color: #c7d2fe;
+  border-color: #4f46e555;
+}
+
+.autonext-tool-btn:hover {
+  border-color: #818cf8;
+  color: #fff;
+}
+
 .media-title {
   font-size: 12px;
   font-weight: 600;

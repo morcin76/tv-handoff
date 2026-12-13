@@ -230,6 +230,7 @@ async function recordStream(tabId, item) {
   state.streams = state.streams.slice(0, 20);
 
   await saveTabState(tabId, state);
+  maybeDispatchPendingAutoNext(tabId, state).catch(() => {});
 }
 
 async function recordSubtitle(tabId, item) {
@@ -360,12 +361,299 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   } else if (changeInfo.status === "complete" && tab?.url && isYouTubeUrl(tab.url)) {
     chrome.action.setBadgeText({ tabId, text: "YT" }).catch(() => {});
     chrome.action.setBadgeBackgroundColor({ tabId, color: "#ef4444" }).catch(() => {});
+  } else if (changeInfo.status === "complete") {
+    onTabCompleteForAutoNext(tabId).catch(() => {});
   }
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
   chrome.storage.session.remove(`tab_${tabId}`).catch(() => {});
 });
+
+// ============================================================
+// Model B: Oto-Sonraki Bölüm (PC Açıkken — Taze Akış Yakalama)
+// ============================================================
+
+const AUTO_NEXT_ALARM = "tv_handoff_autonext_poll";
+const DEFAULT_AUTO_NEXT = {
+  enabled: false,
+  tvBaseUrl: "",
+  sourceTabId: null,
+  pageQueue: [],
+  pausePc: true,
+  pendingHandoff: null, // { tabId, targetUrl, title, startedAt }
+  statusText: ""
+};
+
+let fastPollTimer = null;
+let handoffSettleTimer = null;
+
+async function getAutoNextState() {
+  const data = await chrome.storage.local.get({ autoNextState: DEFAULT_AUTO_NEXT });
+  return { ...DEFAULT_AUTO_NEXT, ...(data.autoNextState || {}) };
+}
+
+async function setAutoNextState(patch) {
+  const current = await getAutoNextState();
+  const next = { ...current, ...patch };
+  await chrome.storage.local.set({ autoNextState: next });
+  await syncAutoNextScheduler(next);
+  return next;
+}
+
+async function syncAutoNextScheduler(state) {
+  const shouldPoll = Boolean(state.enabled && state.tvBaseUrl && (state.pageQueue.length > 0 || state.pendingHandoff));
+  if (shouldPoll) {
+    try {
+      await chrome.alarms.create(AUTO_NEXT_ALARM, { periodInMinutes: 0.5 });
+    } catch (_) {}
+    if (!fastPollTimer) {
+      fastPollTimer = setInterval(() => {
+        pollTvForAutoNext().catch(() => {});
+      }, 5000);
+    }
+  } else {
+    try {
+      await chrome.alarms.clear(AUTO_NEXT_ALARM);
+    } catch (_) {}
+    if (fastPollTimer) {
+      clearInterval(fastPollTimer);
+      fastPollTimer = null;
+    }
+  }
+}
+
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === AUTO_NEXT_ALARM) {
+    pollTvForAutoNext().catch(() => {});
+  }
+});
+
+async function pollTvForAutoNext() {
+  const state = await getAutoNextState();
+  if (!state.enabled || !state.tvBaseUrl) {
+    await syncAutoNextScheduler(state);
+    return;
+  }
+
+  // Bekleyen taze akış yakalama zaman aşımı (45 sn)
+  if (state.pendingHandoff) {
+    const elapsed = Date.now() - (state.pendingHandoff.startedAt || 0);
+    if (elapsed > 45000) {
+      await setAutoNextState({
+        pendingHandoff: null,
+        statusText: "Akış otomatik yakalanamadı (45sn) — sekmeyi kontrol edin."
+      });
+    }
+    return;
+  }
+
+  if (!state.pageQueue.length) {
+    await syncAutoNextScheduler(state);
+    return;
+  }
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3000);
+    const res = await fetch(`${state.tvBaseUrl}/status`, { signal: controller.signal });
+    clearTimeout(timer);
+    if (!res.ok) return;
+    const tv = await res.json();
+
+    const qSize = Number(tv.queueSize || 0);
+    const qIdx = Number(tv.queueIndex || 0);
+    const hasMoreModelA = qSize > 1 && qIdx < qSize - 1;
+
+    if (tv.ended === true && !hasMoreModelA) {
+      await advanceToNextPageEpisode();
+    }
+  } catch (_) {
+    // TV kapalı veya ağ geçici olarak ulaşılamıyor
+  }
+}
+
+async function advanceToNextPageEpisode() {
+  const state = await getAutoNextState();
+  if (!state.tvBaseUrl) {
+    return { ok: false, error: "TV adresi kayıtlı değil." };
+  }
+  if (!state.pageQueue.length) {
+    return { ok: false, error: "Sayfa kuyruğu boş." };
+  }
+
+  const [nextItem, ...rest] = state.pageQueue;
+  let targetTabId = state.sourceTabId;
+
+  // Mevcut kaynak sekme hâlâ açıksa onu kullan, yoksa yeni sekme aç
+  let tabExists = false;
+  if (typeof targetTabId === "number") {
+    try {
+      await chrome.tabs.get(targetTabId);
+      tabExists = true;
+    } catch (_) {
+      tabExists = false;
+    }
+  }
+
+  if (tabExists) {
+    await chrome.tabs.update(targetTabId, { url: nextItem.url });
+  } else {
+    const created = await chrome.tabs.create({ url: nextItem.url, active: false });
+    targetTabId = created.id;
+  }
+
+  await clearTabState(targetTabId);
+  await setAutoNextState({
+    sourceTabId: targetTabId,
+    pageQueue: rest,
+    pendingHandoff: {
+      tabId: targetTabId,
+      targetUrl: nextItem.url,
+      title: nextItem.title || nextItem.url,
+      startedAt: Date.now()
+    },
+    statusText: `Yükleniyor: ${nextItem.title || nextItem.url}`
+  });
+
+  return { ok: true, item: nextItem };
+}
+
+async function onTabCompleteForAutoNext(tabId) {
+  const state = await getAutoNextState();
+  if (!state.pendingHandoff || state.pendingHandoff.tabId !== tabId) return;
+
+  // Sayfa yüklendikten 2.5 sn sonra hâlâ akış yakalanmadıysa video/play butonunu nazikçe tetikle
+  setTimeout(async () => {
+    const latest = await getAutoNextState();
+    if (!latest.pendingHandoff || latest.pendingHandoff.tabId !== tabId) return;
+    const tabState = await getTabState(tabId);
+    if (filterVisibleStreams(tabState.streams).length > 0) {
+      await maybeDispatchPendingAutoNext(tabId, tabState);
+      return;
+    }
+    try {
+      await chrome.scripting.executeScript({
+        target: { tabId, allFrames: true },
+        func: () => {
+          const v = document.querySelector("video");
+          if (v && v.paused) {
+            try { v.muted = true; v.play().catch(() => {}); } catch (_) {}
+          }
+          const playBtn = document.querySelector(
+            '.vjs-big-play-button, .jw-display-icon-container, .plyr__control--overlaid, button[aria-label*="Play" i], button[aria-label*="Oynat" i]'
+          );
+          if (playBtn) {
+            try { playBtn.click(); } catch (_) {}
+          }
+        }
+      });
+    } catch (_) {}
+  }, 2500);
+}
+
+async function maybeDispatchPendingAutoNext(tabId, tabState) {
+  const state = await getAutoNextState();
+  const pending = state.pendingHandoff;
+  if (!pending || pending.tabId !== tabId) return;
+
+  const visible = filterVisibleStreams(tabState.streams);
+  if (!visible.length) return;
+
+  const top = visible[0];
+  if (top.isMaster) {
+    if (handoffSettleTimer) {
+      clearTimeout(handoffSettleTimer);
+      handoffSettleTimer = null;
+    }
+    await dispatchCapturedStreamToTv(tabId, pending, top, tabState.subtitles || [], state);
+    return;
+  }
+
+  // Master HLS gelmesi için kısa bir 2.5 sn pencere bekle, gelmezse mevcut en iyi akışı gönder
+  if (!handoffSettleTimer) {
+    handoffSettleTimer = setTimeout(async () => {
+      handoffSettleTimer = null;
+      const freshState = await getAutoNextState();
+      if (!freshState.pendingHandoff || freshState.pendingHandoff.tabId !== tabId) return;
+      const freshTab = await getTabState(tabId);
+      const freshVisible = filterVisibleStreams(freshTab.streams);
+      if (!freshVisible.length) return;
+      await dispatchCapturedStreamToTv(
+        tabId,
+        freshState.pendingHandoff,
+        freshVisible[0],
+        freshTab.subtitles || [],
+        freshState
+      );
+    }, 2500);
+  }
+}
+
+async function dispatchCapturedStreamToTv(tabId, pending, stream, subtitles, state) {
+  // Çift gönderimi önlemek için önce pendingHandoff'u temizle
+  await setAutoNextState({
+    pendingHandoff: null,
+    statusText: `TV'ye gönderiliyor: ${pending.title}`
+  });
+
+  let finalTitle = pending.title;
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    if (tab?.title && tab.title.trim()) {
+      finalTitle = tab.title.trim();
+    }
+  } catch (_) {}
+
+  const subPayload = subtitles.length > 0
+    ? [{ url: subtitles[0].url, label: subtitles[0].label || "Altyazı", lang: "tr" }]
+    : [];
+
+  try {
+    const res = await fetch(`${state.tvBaseUrl}/play`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        url: stream.url,
+        pageUrl: pending.targetUrl,
+        title: finalTitle,
+        kind: stream.kind || "",
+        positionSec: 0,
+        headers: stream.headers || {},
+        subtitles: subPayload,
+        isYouTube: false
+      })
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+    if (state.pausePc) {
+      try {
+        await chrome.scripting.executeScript({
+          target: { tabId, allFrames: true },
+          func: () => {
+            document.querySelectorAll("video").forEach((v) => {
+              try { v.pause(); } catch (_) {}
+            });
+          }
+        });
+      } catch (_) {}
+    }
+
+    const remaining = (await getAutoNextState()).pageQueue.length;
+    await setAutoNextState({
+      statusText: remaining > 0
+        ? `Gönderildi: ${finalTitle} (${remaining} bölüm kaldı)`
+        : `Son bölüm gönderildi: ${finalTitle}`
+    });
+  } catch (err) {
+    await setAutoNextState({
+      statusText: `Gönderim hatası: ${err.message}`
+    });
+  }
+}
+
+// Service worker uyandığında zamanlayıcıyı geri yükle
+getAutoNextState().then((s) => syncAutoNextScheduler(s)).catch(() => {});
 
 // Popup ile mesajlaşma
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
@@ -380,6 +668,18 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   }
   if (msg.type === "CLEAR_TAB_MEDIA") {
     clearTabState(msg.tabId).then(() => sendResponse({ ok: true }));
+    return true;
+  }
+  if (msg.type === "GET_AUTO_NEXT_STATE") {
+    getAutoNextState().then((state) => sendResponse(state));
+    return true;
+  }
+  if (msg.type === "UPDATE_AUTO_NEXT_STATE") {
+    setAutoNextState(msg.patch || {}).then((state) => sendResponse(state));
+    return true;
+  }
+  if (msg.type === "TRIGGER_NEXT_PAGE_NOW") {
+    advanceToNextPageEpisode().then((res) => sendResponse(res));
     return true;
   }
 });
