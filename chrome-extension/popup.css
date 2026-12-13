@@ -35,8 +35,34 @@ body {
   gap: 9px;
 }
 
-.logo {
-  font-size: 22px;
+.logo-img {
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  object-fit: cover;
+  box-shadow: 0 2px 8px rgba(16, 185, 129, 0.25);
+}
+
+.tv-queue-bar {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid #1e293b;
+  gap: 8px;
+}
+
+.tv-queue-bar-text {
+  font-size: 11px;
+  color: #34d399;
+  font-weight: 600;
+}
+
+.btn-danger-soft {
+  color: #fca5a5 !important;
+  border-color: rgba(239, 68, 68, 0.35) !important;
+}
+
+.btn-danger-soft:hover {
+  background: rgba(239, 68, 68, 0.14) !important;
 }
 
 .header h1 {

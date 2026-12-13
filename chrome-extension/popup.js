@@ -16,6 +16,9 @@ const els = {
   remoteTime: document.getElementById("remoteTime"),
   remotePrevBtn: document.getElementById("remotePrevBtn"),
   remoteNextBtn: document.getElementById("remoteNextBtn"),
+  tvQueueBar: document.getElementById("tvQueueBar"),
+  tvQueueBarText: document.getElementById("tvQueueBarText"),
+  clearTvQueueBtn: document.getElementById("clearTvQueueBtn"),
   queueSection: document.getElementById("queueSection"),
   queueCountBadge: document.getElementById("queueCountBadge"),
   queueList: document.getElementById("queueList"),
@@ -141,6 +144,15 @@ async function checkTvConnection() {
     els.statusDot.className = "dot dot-ok";
     els.statusText.textContent = `Bağlı · ${data.deviceName || "Android TV"} (v${data.version || "?"})`;
 
+    const qSize = Number(data.queueSize || 0);
+    const qIdx = Number(data.queueIndex || 0);
+    if (qSize > 1) {
+      els.tvQueueBar.classList.remove("hidden");
+      els.tvQueueBarText.textContent = `TV Kuyruğu: ${qIdx + 1}/${qSize} bölüm`;
+    } else {
+      els.tvQueueBar.classList.add("hidden");
+    }
+
     if (data.playing) {
       els.remoteCard.classList.remove("hidden");
       els.remoteTitle.textContent = data.title || "TV'de Oynatılıyor";
@@ -148,8 +160,6 @@ async function checkTvConnection() {
       const dur = data.durationSec > 0 ? ` / ${formatTime(data.durationSec)}` : "";
       els.remoteTime.textContent = `${pos}${dur}`;
 
-      const qSize = Number(data.queueSize || 0);
-      const qIdx = Number(data.queueIndex || 0);
       if (qSize > 1) {
         els.remoteQueueBadge.textContent = `${qIdx + 1}/${qSize}`;
         els.remoteQueueBadge.classList.remove("hidden");
@@ -172,6 +182,7 @@ async function checkTvConnection() {
     els.statusText.textContent = "TV'ye ulaşılamadı (uygulama açık mı?)";
     els.remoteCard.classList.add("hidden");
     els.appendQueueBtn.classList.add("hidden");
+    els.tvQueueBar.classList.add("hidden");
     return false;
   }
 }
@@ -907,7 +918,12 @@ els.openInBrowserBtn.addEventListener("click", openCurrentTabInTvBrowser);
 els.clearQueueBtn.addEventListener("click", async () => {
   streamQueue = [];
   await saveQueue();
-  showToast("Kuyruk temizlendi.");
+  showToast("PC kuyruğu temizlendi.");
+});
+
+els.clearTvQueueBtn.addEventListener("click", async () => {
+  await sendRemoteControl("clear_queue");
+  showToast("TV kuyruğu temizlendi.");
 });
 
 els.sendQueueBtn.addEventListener("click", () => sendQueueToTv(false));

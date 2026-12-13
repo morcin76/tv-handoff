@@ -10,7 +10,7 @@
   <div class="app">
     <header class="header">
       <div class="brand">
-        <span class="logo">📺</span>
+        <img src="icons/icon48.png" class="logo-img" alt="TV Handoff" />
         <div>
           <h1>TV Handoff</h1>
           <p class="subtitle">Kayıpsız 60fps · PC Kapansa da Devam</p>
@@ -41,6 +41,10 @@
           <input id="pausePcCheck" type="checkbox" checked />
           <span>PC'de duraklat</span>
         </label>
+      </div>
+      <div id="tvQueueBar" class="row-between tv-queue-bar hidden">
+        <span id="tvQueueBarText" class="tv-queue-bar-text">TV'de aktif kuyruk var</span>
+        <button id="clearTvQueueBtn" class="btn-ghost btn-sm btn-danger-soft">🗑 TV Kuyruğunu Temizle</button>
       </div>
     </section>
 

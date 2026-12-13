@@ -1,6 +1,30 @@
-const APP_VERSION = "1.5.0";
+const APP_VERSION = "1.6.2";
 
 const CHANGELOG = [
+  {
+    version: "1.6.2",
+    date: "2026-12-14",
+    changes: [
+      "Harici oynatıcı desteği kaldırıldı: Web akışlarının gerektirdiği Referer/Origin/Cookie/TLS başlıkları Android Intent üzerinden harici oynatıcılara güvenilir aktarılamadığı ve hata döndürdüğü için yalnızca kararlı dahili Media3 ExoPlayer (OkHttp) oynatıcısı bırakıldı."
+    ]
+  },
+  {
+    version: "1.6.1",
+    date: "2026-12-14",
+    changes: [
+      "Android TV uygulamasına görünür, animasyonlu açılış (splash) ekranı eklendi."
+    ]
+  },
+  {
+    version: "1.6.0",
+    date: "2026-12-14",
+    changes: [
+      "TV kuyruğunu tek tıkla temizleme eklendi: Hem TV ana ekranından, hem oynatıcı kuyruk menüsünden, hem de Chrome eklentisinden ('🗑 TV Kuyruğunu Temizle') TV kuyruğu silinebilir.",
+      "Gelişmiş oynatıcı ayarları eklendi: Video kalitesi/çözünürlük seçici, ekran oranı/zoom (Fit/Zoom/Fill), oynatma hızı (0.5x–2.0x), altyazı renk/arka plan stili, ileri/geri atlama süresi (±5/10/15/30 sn), tekrar modu ve canlı akış/codec istatistikleri.",
+      "Harici oynatıcı desteği eklendi: TV'de kurulu VLC, Nova Video Player, MX Player, Just Player, MPV veya Kodi gibi oynatıcılar varsayılan olarak seçilebilir veya izlerken tek tıkla devredilebilir.",
+      "Yeni TV Handoff logosu, Android TV launcher banner'ı, açılış ekranı (splash) ve Chrome eklenti ikonları yenilendi."
+    ]
+  },
   {
     version: "1.5.0",
     date: "2026-12-14",

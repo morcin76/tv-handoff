@@ -7,9 +7,33 @@ data class ChangelogEntry(
 )
 
 object AppVersion {
-    const val VERSION = "1.5.0"
+    const val VERSION = "1.6.2"
 
     val CHANGELOG = listOf(
+        ChangelogEntry(
+            version = "1.6.2",
+            date = "2026-12-14",
+            changes = listOf(
+                "Harici oynatıcı desteği kaldırıldı: Korumalı web akışlarının gerektirdiği özel HTTP başlıkları (Referer, Origin, Cookie, User-Agent) ve TLS/HTTP2 desteği harici oynatıcılara Intent ile aktarılamadığı için tüm videolar doğrudan kararlı dahili Media3 ExoPlayer ile oynatılır."
+            )
+        ),
+        ChangelogEntry(
+            version = "1.6.1",
+            date = "2026-12-14",
+            changes = listOf(
+                "Açılış (Splash) ekranı görünür ve animasyonlu hale getirildi: Uygulama açıldığında büyük TV Handoff logosu ve başlığı ~1.4 sn gösterilip ana ekrana yumuşak geçiş yapar."
+            )
+        ),
+        ChangelogEntry(
+            version = "1.6.0",
+            date = "2026-12-14",
+            changes = listOf(
+                "TV kuyruğunu tek tıkla temizleme eklendi: Ana ekrandan ('🗑 Kuyruğu Temizle'), oynatıcı kuyruk menüsünden ve Chrome eklentisinden ('clear_queue') aktif kuyruk temizlenebilir.",
+                "Dahili oynatıcı ayarları genişletildi: Video kalitesi/çözünürlük seçici, ekran oranı/zoom (Fit/Zoom/Fill), oynatma hızı (0.5x–2.0x), altyazı renk ve kenarlık stilleri, ileri/geri atlama süresi (±5/10/15/30 sn), tekrar modu ve akış/codec bilgisi.",
+                "Harici oynatıcı desteği eklendi: TV ana ekranından veya izlerken VLC, Nova Video Player, MX Player, Just Player, MPV, Kodi gibi kurulu oynatıcılar seçilebilir.",
+                "Yeni TV Handoff logosu, Android TV banner'ı ve animasyonlu açılış (splash) ekranı eklendi."
+            )
+        ),
         ChangelogEntry(
             version = "1.5.0",
             date = "2026-12-14",

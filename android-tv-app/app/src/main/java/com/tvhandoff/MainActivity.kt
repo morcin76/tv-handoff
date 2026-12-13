@@ -5,6 +5,7 @@ import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.widget.Button
+import android.widget.ImageView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
@@ -12,10 +13,14 @@ import androidx.appcompat.app.AppCompatActivity
 
 class MainActivity : AppCompatActivity() {
 
+    private lateinit var splashOverlay: View
+    private lateinit var ivSplashLogo: ImageView
+    private lateinit var ivAppLogo: ImageView
     private lateinit var tvAddress: TextView
     private lateinit var tvStatus: TextView
     private lateinit var tvLastPlayed: TextView
     private lateinit var btnReplayLast: Button
+    private lateinit var btnClearQueue: Button
     private lateinit var btnHistory: Button
     private lateinit var btnVersionBadge: Button
 
@@ -23,12 +28,19 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
+        splashOverlay = findViewById(R.id.splashOverlay)
+        ivSplashLogo = findViewById(R.id.ivSplashLogo)
+        ivAppLogo = findViewById(R.id.ivAppLogo)
         tvAddress = findViewById(R.id.tvAddress)
         tvStatus = findViewById(R.id.tvStatus)
         tvLastPlayed = findViewById(R.id.tvLastPlayed)
         btnReplayLast = findViewById(R.id.btnReplayLast)
+        btnClearQueue = findViewById(R.id.btnClearQueue)
         btnHistory = findViewById(R.id.btnHistory)
         btnVersionBadge = findViewById(R.id.btnVersionBadge)
+
+        // Açılış (Splash) ekranı animasyonu (1.3 sn gösterip yumuşak geçiş)
+        showSplashAnimation()
 
         btnVersionBadge.text = "v${AppVersion.VERSION} · 📜"
         btnVersionBadge.setOnClickListener { showChangelogDialog() }
@@ -55,6 +67,12 @@ class MainActivity : AppCompatActivity() {
             startActivity(intent)
         }
 
+        btnClearQueue.setOnClickListener {
+            PlaybackState.clearQueueAll()
+            updateUi()
+            Toast.makeText(this, "TV kuyruğu temizlendi", Toast.LENGTH_SHORT).show()
+        }
+
         btnHistory.setOnClickListener { showHistoryDialog() }
 
         startHandoffService()
@@ -70,6 +88,30 @@ class MainActivity : AppCompatActivity() {
     override fun onPause() {
         PlaybackState.statusListener = null
         super.onPause()
+    }
+
+    private fun showSplashAnimation() {
+        splashOverlay.visibility = View.VISIBLE
+        splashOverlay.alpha = 1f
+        ivSplashLogo.alpha = 0f
+        ivSplashLogo.scaleX = 0.8f
+        ivSplashLogo.scaleY = 0.8f
+        ivSplashLogo.animate()
+            .alpha(1f)
+            .scaleX(1f)
+            .scaleY(1f)
+            .setDuration(400)
+            .withEndAction {
+                splashOverlay.animate()
+                    .alpha(0f)
+                    .setStartDelay(1000)
+                    .setDuration(400)
+                    .withEndAction {
+                        splashOverlay.visibility = View.GONE
+                    }
+                    .start()
+            }
+            .start()
     }
 
     private fun startHandoffService() {
@@ -100,18 +142,22 @@ class MainActivity : AppCompatActivity() {
             tvLastPlayed.text = "Aktif kuyruk (${idx + 1}/${queue.size}): ${queue[idx].title}"
             btnReplayLast.text = "▶ Kuyruğa Devam Et (${idx + 1}/${queue.size})"
             btnReplayLast.visibility = View.VISIBLE
+            btnClearQueue.text = "🗑 Kuyruğu Temizle"
+            btnClearQueue.visibility = View.VISIBLE
         } else if (last != null) {
             tvLastPlayed.text = "Son gönderilen: ${last.title}"
             btnReplayLast.text = "▶ Son Videoyu Tekrar Aç"
             btnReplayLast.visibility = View.VISIBLE
+            btnClearQueue.visibility = View.GONE
         } else {
             tvLastPlayed.text = "Henüz video gönderilmedi"
             btnReplayLast.visibility = View.GONE
+            btnClearQueue.visibility = View.GONE
         }
 
         val history = WatchHistoryStore.getAll(this)
         if (history.isNotEmpty()) {
-            btnHistory.text = "🕒 İzleme Geçmişi (${history.size})"
+            btnHistory.text = "🕒 Geçmiş (${history.size})"
             btnHistory.visibility = View.VISIBLE
         } else {
             btnHistory.visibility = View.GONE

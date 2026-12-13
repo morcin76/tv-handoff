@@ -24,6 +24,9 @@ object WatchHistoryStore {
     private const val PREFS_NAME = "tv_handoff_prefs"
     private const val KEY_HISTORY = "watch_history_v1"
     private const val KEY_SUB_SIZE = "subtitle_size_mode"
+    private const val KEY_SUB_STYLE = "subtitle_style_mode"
+    private const val KEY_RESIZE_MODE = "player_resize_mode"
+    private const val KEY_SEEK_STEP = "player_seek_step_sec"
     private const val MAX_ITEMS = 15
 
     fun getSubtitleSizeMode(context: Context): Int {
@@ -34,6 +37,36 @@ object WatchHistoryStore {
     fun setSubtitleSizeMode(context: Context, mode: Int) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().putInt(KEY_SUB_SIZE, mode.coerceIn(0, 3)).apply()
+    }
+
+    fun getSubtitleStyleMode(context: Context): Int {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getInt(KEY_SUB_STYLE, 0) // 0=Varsayılan, 1=Sarı+Gölge, 2=Beyaz+Gölge, 3=Yüksek Kontrast
+    }
+
+    fun setSubtitleStyleMode(context: Context, mode: Int) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putInt(KEY_SUB_STYLE, mode.coerceIn(0, 3)).apply()
+    }
+
+    fun getResizeMode(context: Context): Int {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getInt(KEY_RESIZE_MODE, 0) // 0=Fit, 1=Zoom, 2=Fill, 3=FixedWidth, 4=FixedHeight
+    }
+
+    fun setResizeMode(context: Context, mode: Int) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putInt(KEY_RESIZE_MODE, mode.coerceIn(0, 4)).apply()
+    }
+
+    fun getSeekStepSec(context: Context): Int {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getInt(KEY_SEEK_STEP, 10).coerceIn(5, 60)
+    }
+
+    fun setSeekStepSec(context: Context, sec: Int) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putInt(KEY_SEEK_STEP, sec.coerceIn(5, 60)).apply()
     }
 
     fun saveOrUpdate(

@@ -23,7 +23,7 @@ PC'de Chrome üzerinden izlenen videoları (YouTube, HLS `.m3u8`, DASH `.mpd`, `
    - Tek oturumda `adb connect 192.168.1.195:5555` → `adb -s 192.168.1.195:5555 install -r TV-Handoff-v<sürüm>.apk` → `adb -s 192.168.1.195:5555 shell am start -n com.tvhandoff/.MainActivity` → `http://192.168.1.195:8765/status` doğrulaması.
 
 ## Sürümleme (SemVer) ve Sürüm Geçmişi Kuralı
-- Mevcut sürüm: `1.5.0` (2026-12-14) — Faz 2: Hibrit Model A + Model B ("Oto-Sonraki Bölüm — PC Açıkken", gerçek Chrome sekmesinde taze akış yakalama ve otomatik TV'ye gönderme + açık sekmeden bölüm tarayıcı) eklendi. GitHub reposu: `https://github.com/morcin76/tv-handoff`.
+- Mevcut sürüm: `1.6.2` (2026-12-14) — Harici oynatıcı desteği kaldırıldı (korumalı web akışları yalnızca dahili OkHttp + Media3 ExoPlayer ile kararlı çalıştığı için); görünür animasyonlu açılış (splash) ekranı, TV kuyruk temizleme, gelişmiş dahili oynatıcı ayarları ve yeni TV Handoff logosu/banner mevcut. GitHub reposu: `https://github.com/morcin76/tv-handoff`.
 - Her hata düzeltmesinde `PATCH`, yeni özellikte `MINOR`, kırıcı değişiklikte `MAJOR` artırılır.
 - Sürüm artırılırken tüm yerler senkronize güncellenir:
   1. `chrome-extension/manifest.json` (`version`)

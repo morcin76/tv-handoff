@@ -30,6 +30,7 @@ data class QueueRequest(
 interface PlayerController {
     fun onRemoteControl(action: String, positionSec: Long)
     fun appendQueue(items: List<PlayRequest>)
+    fun clearQueue()
     fun getPositionSec(): Long
     fun getDurationSec(): Long
     fun isPaused(): Boolean
@@ -46,6 +47,20 @@ object PlaybackState {
     @Volatile var queueIndex: Int = 0
     @Volatile var activeController: PlayerController? = null
     @Volatile var statusListener: (() -> Unit)? = null
+
+    fun clearQueueAll() {
+        val ctrl = activeController
+        if (ctrl != null) {
+            ctrl.clearQueue()
+        } else {
+            queueItems = emptyList()
+            queueIndex = 0
+            lastRequest = null
+            currentTitle = ""
+            playbackEnded = false
+            notifyChanged()
+        }
+    }
 
     fun notifyChanged() {
         statusListener?.invoke()

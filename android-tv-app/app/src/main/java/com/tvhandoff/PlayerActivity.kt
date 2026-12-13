@@ -1,6 +1,8 @@
 package com.tvhandoff
 
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -19,6 +21,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
@@ -28,6 +31,8 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
 import okhttp3.OkHttpClient
@@ -46,6 +51,9 @@ class PlayerActivity : AppCompatActivity(), PlayerController {
     private var currentRequest: PlayRequest? = null
     private val queue = ArrayList<PlayRequest>()
     private var queueIndex: Int = 0
+
+    private var currentPlaybackSpeed: Float = 1.0f
+    private var currentRepeatOne: Boolean = false
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var ticksSinceHistorySave: Int = 0
@@ -81,7 +89,8 @@ class PlayerActivity : AppCompatActivity(), PlayerController {
         tvOverlayTitle = findViewById(R.id.tvOverlayTitle)
         tvOverlayHint = findViewById(R.id.tvOverlayHint)
 
-        applySavedSubtitleSize()
+        applySavedSubtitleAppearance()
+        applySavedResizeMode()
         handleIncomingIntent(intent)
     }
 
@@ -148,11 +157,12 @@ class PlayerActivity : AppCompatActivity(), PlayerController {
 
     private fun showOverlayBanner(title: String) {
         val prefix = if (queue.size > 1) "[${queueIndex + 1}/${queue.size}] " else ""
+        val stepSec = WatchHistoryStore.getSeekStepSec(this)
         tvOverlayTitle.text = "$prefix$title"
         tvOverlayHint.text = if (queue.size > 1) {
-            "▲ Ses / Altyazı / Kuyruk (${queueIndex + 1}/${queue.size})  ·  ◀ / ▶ ±10 sn"
+            "▲ Oynatıcı Ayarları / Kuyruk (${queueIndex + 1}/${queue.size})  ·  ◀ / ▶ ±${stepSec} sn"
         } else {
-            "▲ Ses / Altyazı Menüsü  ·  ◀ / ▶ ±10 sn"
+            "▲ Oynatıcı Ayarları (Kalite, Oran, Hız, Altyazı)  ·  ◀ / ▶ ±${stepSec} sn"
         }
         overlayHeader.animate().cancel()
         overlayHeader.alpha = 1f
@@ -335,7 +345,10 @@ class PlayerActivity : AppCompatActivity(), PlayerController {
 
         player = exoPlayer
         playerView.player = exoPlayer
-        applySavedSubtitleSize()
+        applySavedSubtitleAppearance()
+        applySavedResizeMode()
+        exoPlayer.playbackParameters = PlaybackParameters(currentPlaybackSpeed)
+        exoPlayer.repeatMode = if (currentRepeatOne) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
 
         cachedPositionSec = request.positionSec
         cachedDurationSec = 0L
@@ -409,6 +422,25 @@ class PlayerActivity : AppCompatActivity(), PlayerController {
         showOverlayBanner(currentRequest?.title ?: "Video")
     }
 
+    override fun clearQueue() {
+        val cur = currentRequest
+        queue.clear()
+        if (cur != null && player != null) {
+            queue.add(cur)
+            queueIndex = 0
+            syncQueueState()
+            showOverlayBanner(cur.title)
+        } else {
+            queueIndex = 0
+            PlaybackState.queueItems = emptyList()
+            PlaybackState.queueIndex = 0
+            PlaybackState.lastRequest = null
+            PlaybackState.currentTitle = ""
+            PlaybackState.playbackEnded = false
+            PlaybackState.notifyChanged()
+        }
+    }
+
     override fun onRemoteControl(action: String, positionSec: Long) {
         val p = player ?: return
         when (action) {
@@ -433,27 +465,260 @@ class PlayerActivity : AppCompatActivity(), PlayerController {
 
     override fun isPaused(): Boolean = cachedPaused
 
-    // --- TV Kumandası Ses / Altyazı / Kuyruk Menüleri ---
+    // --- TV Kumandası Gelişmiş Oynatıcı Ayarları Menüleri ---
 
     private fun showPlayerOptionsMenu() {
-        val items = mutableListOf(
-            "🔊 Ses Dili Seç",
-            "💬 Altyazı Seç",
-            "🔤 Altyazı Boyutu"
+        val resizeLabels = arrayOf("Sığdır", "Doldur/Kırp", "Esnet", "Genişlik", "Yükseklik")
+        val resizeName = resizeLabels.getOrElse(WatchHistoryStore.getResizeMode(this)) { "Sığdır" }
+        val speedName = if (currentPlaybackSpeed == 1.0f) "1.0x" else "${currentPlaybackSpeed}x"
+        val stepSec = WatchHistoryStore.getSeekStepSec(this)
+        val repeatText = if (currentRepeatOne) "Açık" else "Kapalı"
+
+        val actions = mutableListOf<Pair<String, () -> Unit>>(
+            "🎬 Video Kalitesi / Çözünürlük" to { showVideoQualityPicker() },
+            "📐 Ekran Oranı: $resizeName" to { showResizeModePicker() },
+            "⏩ Oynatma Hızı: $speedName" to { showPlaybackSpeedPicker() },
+            "🔊 Ses Dili Seç" to { showAudioTrackPicker() },
+            "💬 Altyazı Seç" to { showSubtitleTrackPicker() },
+            "🎨 Altyazı Boyutu & Stili" to { showSubtitleAppearanceMenu() },
+            "⏭ Atlama Süresi: ±${stepSec} sn" to { showSeekStepPicker() },
+            "🔁 Tekrar Modu: $repeatText" to { toggleRepeatMode() },
+            "📊 Akış & Çözünürlük Bilgisi" to { showStreamInfoDialog() }
         )
+
         if (queue.size > 1) {
-            items.add("📋 İzleme Kuyruğu (${queueIndex + 1}/${queue.size})")
+            actions.add("📋 İzleme Kuyruğu (${queueIndex + 1}/${queue.size})" to { showQueuePicker() })
         }
 
         AlertDialog.Builder(this)
-            .setTitle("Oynatıcı Ayarları")
-            .setItems(items.toTypedArray()) { _, which ->
-                when (which) {
-                    0 -> showAudioTrackPicker()
-                    1 -> showSubtitleTrackPicker()
-                    2 -> showSubtitleSizePicker()
-                    3 -> showQueuePicker()
+            .setTitle("⚙️ Oynatıcı Ayarları")
+            .setItems(actions.map { it.first }.toTypedArray()) { _, which ->
+                actions[which].second.invoke()
+            }
+            .setNegativeButton("Kapat", null)
+            .show()
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun showVideoQualityPicker() {
+        val p = player ?: return
+        val selector = trackSelector ?: return
+
+        data class VideoOption(
+            val label: String,
+            val group: Tracks.Group?,
+            val trackIndex: Int,
+            val height: Int,
+            val bitrate: Int
+        )
+
+        val rawOptions = mutableListOf<VideoOption>()
+        var hasManualOverride = selector.parameters.overrides.values.any { it.type == C.TRACK_TYPE_VIDEO }
+
+        for (group in p.currentTracks.groups) {
+            if (group.type != C.TRACK_TYPE_VIDEO) continue
+            for (i in 0 until group.length) {
+                if (!group.isTrackSupported(i)) continue
+                val fmt = group.getTrackFormat(i)
+                val h = fmt.height
+                val w = fmt.width
+                val fps = if (fmt.frameRate > 0f) " · ${fmt.frameRate.toInt()}fps" else ""
+                val mbps = if (fmt.bitrate > 0) String.format(Locale.US, " · %.1f Mbps", fmt.bitrate / 1_000_000.0) else ""
+                val tag = when {
+                    h >= 2160 -> "4K"
+                    h >= 1440 -> "2K"
+                    h >= 1080 -> "Full HD"
+                    h >= 720 -> "HD"
+                    else -> ""
                 }
+                val selected = group.isTrackSelected(i) && hasManualOverride
+                val name = buildString {
+                    if (selected) append("✓ ")
+                    if (h > 0) append("${h}p") else if (w > 0) append("${w}px") else append("Video")
+                    if (tag.isNotBlank()) append(" ($tag)")
+                    append(fps)
+                    append(mbps)
+                }
+                rawOptions.add(VideoOption(name, group, i, h, fmt.bitrate))
+            }
+        }
+
+        rawOptions.sortWith(compareByDescending<VideoOption> { it.height }.thenByDescending { it.bitrate })
+
+        val autoLabel = if (!hasManualOverride) "✓ Otomatik (En Yüksek Kalite)" else "Otomatik (En Yüksek Kalite)"
+        val options = mutableListOf(VideoOption(autoLabel, null, -1, Int.MAX_VALUE, Int.MAX_VALUE))
+        options.addAll(rawOptions)
+
+        if (rawOptions.isEmpty()) {
+            Toast.makeText(this, "Bu akışta tek kalite seviyesi var", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("🎬 Video Kalitesi Seç")
+            .setItems(options.map { it.label }.toTypedArray()) { _, which ->
+                val opt = options[which]
+                if (opt.group == null) {
+                    selector.parameters = selector.buildUponParameters()
+                        .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+                        .setForceHighestSupportedBitrate(true)
+                        .build()
+                    Toast.makeText(this, "Kalite: Otomatik (En Yüksek)", Toast.LENGTH_SHORT).show()
+                } else {
+                    val override = TrackSelectionOverride(opt.group.mediaTrackGroup, listOf(opt.trackIndex))
+                    selector.parameters = selector.buildUponParameters()
+                        .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+                        .addOverride(override)
+                        .build()
+                    Toast.makeText(this, "Kalite: ${opt.label.removePrefix("✓ ")}", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("Kapat", null)
+            .show()
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun showResizeModePicker() {
+        val current = WatchHistoryStore.getResizeMode(this)
+        val names = arrayOf(
+            "Sığdır (Orijinal Oran)",
+            "Doldur / Kırp (Tam Ekran Zoom)",
+            "Esnet (Ekrana Yay)",
+            "Genişliğe Sığdır",
+            "Yüksekliğe Sığdır"
+        )
+        val labels = names.mapIndexed { idx, n -> if (idx == current) "✓ $n" else n }.toTypedArray()
+
+        AlertDialog.Builder(this)
+            .setTitle("📐 Ekran Oranı / Zoom")
+            .setItems(labels) { _, which ->
+                WatchHistoryStore.setResizeMode(this, which)
+                applySavedResizeMode()
+                Toast.makeText(this, "Ekran oranı: ${names[which]}", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Kapat", null)
+            .show()
+    }
+
+    private fun showPlaybackSpeedPicker() {
+        val speeds = floatArrayOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
+        val labels = speeds.map { sp ->
+            val base = if (sp == 1.0f) "1.0x (Normal)" else "${sp}x"
+            if (sp == currentPlaybackSpeed) "✓ $base" else base
+        }.toTypedArray()
+
+        AlertDialog.Builder(this)
+            .setTitle("⏩ Oynatma Hızı")
+            .setItems(labels) { _, which ->
+                currentPlaybackSpeed = speeds[which]
+                player?.playbackParameters = PlaybackParameters(currentPlaybackSpeed)
+                Toast.makeText(this, "Hız: ${currentPlaybackSpeed}x", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Kapat", null)
+            .show()
+    }
+
+    private fun showSeekStepPicker() {
+        val steps = intArrayOf(5, 10, 15, 30)
+        val current = WatchHistoryStore.getSeekStepSec(this)
+        val labels = steps.map { sec ->
+            if (sec == current) "✓ ±$sec saniye" else "±$sec saniye"
+        }.toTypedArray()
+
+        AlertDialog.Builder(this)
+            .setTitle("⏭ İleri / Geri Atlama Süresi")
+            .setItems(labels) { _, which ->
+                val chosen = steps[which]
+                WatchHistoryStore.setSeekStepSec(this, chosen)
+                Toast.makeText(this, "Atlama süresi: ±$chosen sn", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Kapat", null)
+            .show()
+    }
+
+    private fun toggleRepeatMode() {
+        currentRepeatOne = !currentRepeatOne
+        player?.repeatMode = if (currentRepeatOne) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+        Toast.makeText(
+            this,
+            if (currentRepeatOne) "Tekrar modu açıldı" else "Tekrar modu kapatıldı",
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    private fun showStreamInfoDialog() {
+        val p = player
+        val req = currentRequest
+        var videoLine = "Bilinmiyor"
+        var audioLine = "Bilinmiyor"
+
+        if (p != null) {
+            for (group in p.currentTracks.groups) {
+                if (!group.isSelected) continue
+                for (i in 0 until group.length) {
+                    if (!group.isTrackSelected(i)) continue
+                    val fmt = group.getTrackFormat(i)
+                    if (group.type == C.TRACK_TYPE_VIDEO) {
+                        val fps = if (fmt.frameRate > 0f) " @ ${fmt.frameRate.toInt()} fps" else ""
+                        val mbps = if (fmt.bitrate > 0) String.format(Locale.US, " · %.1f Mbps", fmt.bitrate / 1_000_000.0) else ""
+                        val codec = fmt.sampleMimeType?.substringAfter("/")?.uppercase() ?: ""
+                        videoLine = "${fmt.width}x${fmt.height}$fps$mbps ${if (codec.isNotBlank()) "($codec)" else ""}".trim()
+                    } else if (group.type == C.TRACK_TYPE_AUDIO) {
+                        val lang = formatLanguageName(fmt.language)
+                        val ch = if (fmt.channelCount > 0) "${fmt.channelCount}ch" else ""
+                        val codec = fmt.sampleMimeType?.substringAfter("/")?.uppercase() ?: ""
+                        audioLine = "$lang $ch ${if (codec.isNotBlank()) "($codec)" else ""}".trim()
+                    }
+                }
+            }
+        }
+
+        val info = buildString {
+            append("Başlık: ${req?.title ?: "-"}\n")
+            append("Tür: ${req?.kind?.ifBlank { "Otomatik" } ?: "-"}\n")
+            append("Video: $videoLine\n")
+            append("Ses: $audioLine\n")
+            append("Hız: ${currentPlaybackSpeed}x\n")
+            if (queue.size > 1) {
+                append("Kuyruk: ${queueIndex + 1} / ${queue.size}\n")
+            }
+            append("\nAkış URL:\n${req?.url?.take(180) ?: "-"}")
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("📊 Akış & Çözünürlük Bilgisi")
+            .setMessage(info)
+            .setPositiveButton("Kapat", null)
+            .show()
+    }
+
+    private fun showSubtitleAppearanceMenu() {
+        val options = arrayOf("🔤 Altyazı Boyutu", "🎨 Altyazı Rengi & Arka Planı")
+        AlertDialog.Builder(this)
+            .setTitle("🎨 Altyazı Görünümü")
+            .setItems(options) { _, which ->
+                if (which == 0) showSubtitleSizePicker() else showSubtitleStylePicker()
+            }
+            .setNegativeButton("Kapat", null)
+            .show()
+    }
+
+    private fun showSubtitleStylePicker() {
+        val current = WatchHistoryStore.getSubtitleStyleMode(this)
+        val names = arrayOf(
+            "Varsayılan (Beyaz + Koyu Kutu)",
+            "Sarı Metin + Siyah Kenarlık",
+            "Beyaz Metin + Siyah Kenarlık (Kutusuz)",
+            "Yüksek Kontrast (Sarı + Siyah Kutu)"
+        )
+        val labels = names.mapIndexed { idx, n -> if (idx == current) "✓ $n" else n }.toTypedArray()
+
+        AlertDialog.Builder(this)
+            .setTitle("🎨 Altyazı Stili")
+            .setItems(labels) { _, which ->
+                WatchHistoryStore.setSubtitleStyleMode(this, which)
+                applySavedSubtitleAppearance()
+                Toast.makeText(this, "Altyazı stili güncellendi", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("Kapat", null)
             .show()
@@ -572,7 +837,7 @@ class PlayerActivity : AppCompatActivity(), PlayerController {
             .setTitle("🔤 Altyazı Boyutu")
             .setItems(labels) { _, which ->
                 WatchHistoryStore.setSubtitleSizeMode(this, which)
-                applySavedSubtitleSize()
+                applySavedSubtitleAppearance()
                 Toast.makeText(this, "Altyazı boyutu güncellendi", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("Kapat", null)
@@ -591,12 +856,27 @@ class PlayerActivity : AppCompatActivity(), PlayerController {
             .setItems(labels) { _, which ->
                 jumpToQueueIndex(which)
             }
+            .setNeutralButton("🗑 Kuyruğu Temizle") { _, _ ->
+                clearQueue()
+                Toast.makeText(this, "Kuyruk temizlendi", Toast.LENGTH_SHORT).show()
+            }
             .setNegativeButton("Kapat", null)
             .show()
     }
 
     @OptIn(UnstableApi::class)
-    private fun applySavedSubtitleSize() {
+    private fun applySavedResizeMode() {
+        playerView.resizeMode = when (WatchHistoryStore.getResizeMode(this)) {
+            1 -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            2 -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+            3 -> AspectRatioFrameLayout.RESIZE_MODE_FIXED_WIDTH
+            4 -> AspectRatioFrameLayout.RESIZE_MODE_FIXED_HEIGHT
+            else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun applySavedSubtitleAppearance() {
         val subView = playerView.subtitleView ?: return
         val fraction = when (WatchHistoryStore.getSubtitleSizeMode(this)) {
             0 -> SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * 0.8f
@@ -605,6 +885,42 @@ class PlayerActivity : AppCompatActivity(), PlayerController {
             else -> SubtitleView.DEFAULT_TEXT_SIZE_FRACTION
         }
         subView.setFractionalTextSize(fraction)
+
+        val style = when (WatchHistoryStore.getSubtitleStyleMode(this)) {
+            1 -> CaptionStyleCompat(
+                Color.parseColor("#FDE047"),
+                Color.TRANSPARENT,
+                Color.TRANSPARENT,
+                CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+                Color.BLACK,
+                Typeface.DEFAULT_BOLD
+            )
+            2 -> CaptionStyleCompat(
+                Color.WHITE,
+                Color.TRANSPARENT,
+                Color.TRANSPARENT,
+                CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+                Color.BLACK,
+                Typeface.DEFAULT_BOLD
+            )
+            3 -> CaptionStyleCompat(
+                Color.parseColor("#FDE047"),
+                Color.parseColor("#CC000000"),
+                Color.TRANSPARENT,
+                CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW,
+                Color.BLACK,
+                Typeface.DEFAULT_BOLD
+            )
+            else -> CaptionStyleCompat(
+                Color.WHITE,
+                Color.parseColor("#99000000"),
+                Color.TRANSPARENT,
+                CaptionStyleCompat.EDGE_TYPE_NONE,
+                Color.BLACK,
+                Typeface.DEFAULT
+            )
+        }
+        subView.setStyle(style)
     }
 
     private fun formatLanguageName(code: String?): String {
@@ -658,14 +974,16 @@ class PlayerActivity : AppCompatActivity(), PlayerController {
                 }
                 KeyEvent.KEYCODE_DPAD_RIGHT -> {
                     if (p != null && !playerView.isControllerFullyVisible) {
-                        p.seekTo((p.currentPosition + 10_000L).coerceAtMost(p.duration.coerceAtLeast(0L)))
+                        val stepMs = WatchHistoryStore.getSeekStepSec(this) * 1000L
+                        p.seekTo((p.currentPosition + stepMs).coerceAtMost(p.duration.coerceAtLeast(0L)))
                         playerView.showController()
                         return true
                     }
                 }
                 KeyEvent.KEYCODE_DPAD_LEFT -> {
                     if (p != null && !playerView.isControllerFullyVisible) {
-                        p.seekTo((p.currentPosition - 10_000L).coerceAtLeast(0L))
+                        val stepMs = WatchHistoryStore.getSeekStepSec(this) * 1000L
+                        p.seekTo((p.currentPosition - stepMs).coerceAtLeast(0L))
                         playerView.showController()
                         return true
                     }

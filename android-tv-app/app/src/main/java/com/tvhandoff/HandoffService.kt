@@ -51,7 +51,12 @@ class HandoffService : Service() {
             },
             onControl = { action, positionSec ->
                 mainHandler.post {
-                    PlaybackState.activeController?.onRemoteControl(action, positionSec)
+                    if (action == "clear_queue") {
+                        PlaybackState.clearQueueAll()
+                        Toast.makeText(this, "TV kuyruğu temizlendi", Toast.LENGTH_SHORT).show()
+                    } else {
+                        PlaybackState.activeController?.onRemoteControl(action, positionSec)
+                    }
                 }
             },
             onOpenUrl = { url ->
