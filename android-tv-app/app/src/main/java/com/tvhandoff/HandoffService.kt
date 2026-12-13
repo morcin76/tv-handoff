@@ -46,6 +46,9 @@ class HandoffService : Service() {
             onPlay = { request ->
                 mainHandler.post { handlePlayRequest(request) }
             },
+            onQueue = { queueRequest ->
+                mainHandler.post { handleQueueRequest(queueRequest) }
+            },
             onControl = { action, positionSec ->
                 mainHandler.post {
                     PlaybackState.activeController?.onRemoteControl(action, positionSec)
@@ -60,6 +63,9 @@ class HandoffService : Service() {
     private fun handlePlayRequest(request: PlayRequest) {
         PlaybackState.lastRequest = request
         PlaybackState.currentTitle = request.title
+        PlaybackState.playbackEnded = false
+        PlaybackState.queueItems = listOf(request)
+        PlaybackState.queueIndex = 0
         PlaybackState.notifyChanged()
 
         if (request.isYouTube || isYouTubeUrl(request.url)) {
@@ -71,6 +77,38 @@ class HandoffService : Service() {
         val playerIntent = Intent(this, PlayerActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             putExtra(PlayerActivity.EXTRA_PLAY_REQUEST, request)
+        }
+        startActivity(playerIntent)
+    }
+
+    private fun handleQueueRequest(queueRequest: QueueRequest) {
+        if (queueRequest.items.isEmpty()) return
+
+        if (queueRequest.append) {
+            val ctrl = PlaybackState.activeController
+            if (ctrl != null) {
+                ctrl.appendQueue(queueRequest.items)
+                Toast.makeText(
+                    this,
+                    "Kuyruğa ${queueRequest.items.size} bölüm eklendi",
+                    Toast.LENGTH_SHORT
+                ).show()
+                return
+            }
+        }
+
+        val startIdx = queueRequest.startIndex.coerceIn(0, queueRequest.items.size - 1)
+        val first = queueRequest.items[startIdx]
+        PlaybackState.lastRequest = first
+        PlaybackState.currentTitle = first.title
+        PlaybackState.playbackEnded = false
+        PlaybackState.queueItems = queueRequest.items.toList()
+        PlaybackState.queueIndex = startIdx
+        PlaybackState.notifyChanged()
+
+        val playerIntent = Intent(this, PlayerActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            putExtra(PlayerActivity.EXTRA_QUEUE_REQUEST, queueRequest)
         }
         startActivity(playerIntent)
     }

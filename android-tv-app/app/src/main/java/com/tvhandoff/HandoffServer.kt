@@ -14,6 +14,7 @@ import java.util.concurrent.Executors
 class HandoffServer(
     private val port: Int = 8765,
     private val onPlay: (PlayRequest) -> Unit,
+    private val onQueue: (QueueRequest) -> Unit = {},
     private val onControl: (String, Long) -> Unit,
     private val onOpenUrl: (String) -> Unit = {}
 ) {
@@ -111,10 +112,13 @@ class HandoffServer(
                         put("ip", PlaybackState.getLocalIpAddress())
                         put("port", port)
                         put("playing", PlaybackState.isPlaying)
+                        put("ended", PlaybackState.playbackEnded)
                         put("title", PlaybackState.currentTitle)
                         put("positionSec", ctrl?.getPositionSec() ?: 0L)
                         put("durationSec", ctrl?.getDurationSec() ?: 0L)
                         put("paused", ctrl?.isPaused() ?: false)
+                        put("queueSize", PlaybackState.queueItems.size)
+                        put("queueIndex", PlaybackState.queueIndex)
                     }
                     sendResponse(output, 200, "OK", json.toString())
                 }
@@ -130,6 +134,22 @@ class HandoffServer(
                         sendResponse(output, 200, "OK", """{"ok":true}""")
                     } catch (e: Exception) {
                         val err = JSONObject().put("ok", false).put("error", e.message ?: "Geçersiz istek")
+                        sendResponse(output, 400, "Bad Request", err.toString())
+                    }
+                }
+
+                method == "POST" && path == "/queue" -> {
+                    try {
+                        val req = parseQueueRequest(body)
+                        if (req.items.isEmpty()) {
+                            sendResponse(output, 400, "Bad Request", """{"ok":false,"error":"Kuyruk boş olamaz"}""")
+                            return
+                        }
+                        onQueue(req)
+                        val resp = JSONObject().put("ok", true).put("count", req.items.size)
+                        sendResponse(output, 200, "OK", resp.toString())
+                    } catch (e: Exception) {
+                        val err = JSONObject().put("ok", false).put("error", e.message ?: "Geçersiz kuyruk isteği")
                         sendResponse(output, 400, "Bad Request", err.toString())
                     }
                 }
@@ -171,7 +191,32 @@ class HandoffServer(
     }
 
     private fun parsePlayRequest(body: String): PlayRequest {
+        return parsePlayRequestFromJson(JSONObject(body))
+    }
+
+    private fun parseQueueRequest(body: String): QueueRequest {
         val json = JSONObject(body)
+        val arr = json.optJSONArray("items")
+        val items = arrayListOf<PlayRequest>()
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val req = parsePlayRequestFromJson(obj)
+                if (req.url.isNotBlank()) {
+                    items.add(req)
+                }
+            }
+        }
+        val startIndex = json.optInt("startIndex", 0).coerceAtLeast(0)
+        val append = json.optBoolean("append", false)
+        return QueueRequest(
+            items = items,
+            startIndex = if (items.isNotEmpty()) startIndex.coerceAtMost(items.size - 1) else 0,
+            append = append
+        )
+    }
+
+    private fun parsePlayRequestFromJson(json: JSONObject): PlayRequest {
         val url = json.optString("url", "").trim()
         val pageUrl = json.optString("pageUrl", "").trim()
         val title = json.optString("title", "Video").trim().ifBlank { "Video" }

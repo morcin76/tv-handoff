@@ -1,6 +1,15 @@
-const APP_VERSION = "1.3.2";
+const APP_VERSION = "1.4.0";
 
 const CHANGELOG = [
+  {
+    version: "1.4.0",
+    date: "2026-12-14",
+    changes: [
+      "Model A İzleme Kuyruğu eklendi: Yakalanan video akışlarını (+ Kuyruk) sıraya dizip tek tıkla TV'ye gönderin; PC kapalıyken bile bölümler art arda oynar.",
+      "TV aktifken yeni bölümleri mevcut kuyruğun sonuna ekleme (+ TV'ye Ekle) ve kumandaya Önceki/Sonraki Bölüm (⏮/⏭) kontrolleri eklendi.",
+      "Akıllı akış filtreleme güçlendirildi: Reklam/VAST/VPAID/pre-roll akışları otomatik elenir, en iyi akış '⭐ Önerilen' olarak öne çıkarılır."
+    ]
+  },
   {
     version: "1.3.2",
     date: "2026-12-14",

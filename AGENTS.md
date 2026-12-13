@@ -9,10 +9,11 @@ PC'de Chrome üzerinden izlenen videoları (YouTube, HLS `.m3u8`, DASH `.mpd`, `
   - `popup.html` / `popup.css` / `popup.js`: TV IP/port ayarı, bağlantı testi, yakalanan akışları tek tıkla kaldığın saniyeden TV'ye gönderme, basit uzaktan kumanda ve tıklanabilir sürüm geçmişi.
   - `version.js`: `APP_VERSION` ve `CHANGELOG` kayıtları.
 - `android-tv-app/`: Kotlin + Media3 (ExoPlayer) Android TV uygulaması (minSdk 21, targetSdk 34).
-  - `HandoffServer.kt`: Yerel ağda `8765` portunu dinleyen hafif HTTP sunucu (`GET /status`, `POST /play`, `POST /control`, CORS destekli).
+  - `HandoffServer.kt`: Yerel ağda `8765` portunu dinleyen hafif HTTP sunucu (`GET /status`, `POST /play`, `POST /queue`, `POST /control`, `POST /open-url`, CORS destekli).
   - `HandoffService.kt`: Sunucuyu arka planda canlı tutan Foreground Service.
-  - `MainActivity.kt`: TV ana ekranı (yerel IP/port, durum, son oynatılan, tıklanabilir sürüm rozeti ve Changelog dialogu).
-  - `PlayerActivity.kt`: Custom HTTP headers (`Referer`, `Origin`, `User-Agent`, `Cookie`), cross-protocol redirect, altyazı ve kaldığın saniyeden başlatma destekli Media3 ExoPlayer ekranı. YouTube linkleri doğrudan SmartTube / YouTube TV uygulamasında açılır.
+  - `MainActivity.kt`: TV ana ekranı (yerel IP/port, durum, son oynatılan/kuyruk devamı, İzleme Geçmişi dialogu, tıklanabilir sürüm rozeti ve Changelog dialogu).
+  - `PlayerActivity.kt`: Custom HTTP headers (`Referer`, `Origin`, `User-Agent`, `Cookie`), cross-protocol redirect, çoklu bölüm kuyruğu, TV kumandasıyla Ses/Altyazı/Boyut seçimi ve kaldığın saniyeden başlatma destekli Media3 ExoPlayer ekranı. YouTube linkleri doğrudan SmartTube / YouTube TV uygulamasında açılır.
+  - `WatchHistoryStore.kt`: Son 15 videoyu ve kaldığı saniyeyi + altyazı boyut tercihini saklayan `SharedPreferences` deposu.
   - `AppVersion.kt`: Android tarafı `APP_VERSION` ve `CHANGELOG` sabitleri.
 
 ## Çalıştırma ve Kurulum
@@ -22,7 +23,7 @@ PC'de Chrome üzerinden izlenen videoları (YouTube, HLS `.m3u8`, DASH `.mpd`, `
    - Tek oturumda `adb connect 192.168.1.195:5555` → `adb -s 192.168.1.195:5555 install -r TV-Handoff-v<sürüm>.apk` → `adb -s 192.168.1.195:5555 shell am start -n com.tvhandoff/.MainActivity` → `http://192.168.1.195:8765/status` doğrulaması.
 
 ## Sürümleme (SemVer) ve Sürüm Geçmişi Kuralı
-- Mevcut sürüm: `1.3.2` (2026-12-14) — `v1.3.0`–`v1.3.1` ile eklenen Sezon Kuyruğu (Playlist) ve `StreamResolver` yapılandırmaları geri alındı; kararlı `v1.2.0` mimarisine dönüldü.
+- Mevcut sürüm: `1.4.0` (2026-12-14) — Faz 1: Akıllı akış filtreleme, Model A İzleme Kuyruğu (`POST /queue`, PC kapalıyken de devam), TV kumandasıyla Ses/Altyazı/Boyut seçimi ve İzleme Geçmişi eklendi. GitHub reposu: `https://github.com/morcin76/tv-handoff`.
 - Her hata düzeltmesinde `PATCH`, yeni özellikte `MINOR`, kırıcı değişiklikte `MAJOR` artırılır.
 - Sürüm artırılırken tüm yerler senkronize güncellenir:
   1. `chrome-extension/manifest.json` (`version`)

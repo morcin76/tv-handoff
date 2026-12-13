@@ -8,17 +8,19 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.view.KeyEvent
+import android.view.View
 import android.view.WindowManager
 import android.widget.TextView
 import android.widget.Toast
 import androidx.annotation.OptIn
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
-import androidx.media3.common.TrackSelectionParameters
+import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
@@ -27,16 +29,26 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.PlayerView
+import androidx.media3.ui.SubtitleView
 import okhttp3.OkHttpClient
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 class PlayerActivity : AppCompatActivity(), PlayerController {
 
     private lateinit var playerView: PlayerView
+    private lateinit var overlayHeader: View
     private lateinit var tvOverlayTitle: TextView
+    private lateinit var tvOverlayHint: TextView
+
     private var player: ExoPlayer? = null
+    private var trackSelector: DefaultTrackSelector? = null
     private var currentRequest: PlayRequest? = null
+    private val queue = ArrayList<PlayRequest>()
+    private var queueIndex: Int = 0
+
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var ticksSinceHistorySave: Int = 0
     @Volatile private var cachedPositionSec: Long = 0L
     @Volatile private var cachedDurationSec: Long = 0L
     @Volatile private var cachedPaused: Boolean = false
@@ -49,6 +61,11 @@ class PlayerActivity : AppCompatActivity(), PlayerController {
                 val d = p.duration
                 cachedDurationSec = if (d > 0L) d / 1000L else 0L
                 cachedPaused = !p.isPlaying
+                ticksSinceHistorySave++
+                if (ticksSinceHistorySave >= 15) {
+                    ticksSinceHistorySave = 0
+                    saveCurrentProgressToHistory()
+                }
                 mainHandler.postDelayed(this, 1000L)
             }
         }
@@ -60,8 +77,11 @@ class PlayerActivity : AppCompatActivity(), PlayerController {
         setContentView(R.layout.activity_player)
 
         playerView = findViewById(R.id.playerView)
+        overlayHeader = findViewById(R.id.overlayHeader)
         tvOverlayTitle = findViewById(R.id.tvOverlayTitle)
+        tvOverlayHint = findViewById(R.id.tvOverlayHint)
 
+        applySavedSubtitleSize()
         handleIncomingIntent(intent)
     }
 
@@ -72,11 +92,27 @@ class PlayerActivity : AppCompatActivity(), PlayerController {
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
+        val queueReq = extractQueueRequest(intent)
+        if (queueReq != null && queueReq.items.isNotEmpty()) {
+            saveCurrentProgressToHistory()
+            queue.clear()
+            queue.addAll(queueReq.items)
+            queueIndex = queueReq.startIndex.coerceIn(0, queue.size - 1)
+            syncQueueState()
+            startPlayback(queue[queueIndex])
+            return
+        }
+
         val request = extractPlayRequest(intent)
         if (request == null) {
             finish()
             return
         }
+        saveCurrentProgressToHistory()
+        queue.clear()
+        queue.add(request)
+        queueIndex = 0
+        syncQueueState()
         startPlayback(request)
     }
 
@@ -90,13 +126,46 @@ class PlayerActivity : AppCompatActivity(), PlayerController {
         }
     }
 
+    @Suppress("DEPRECATION")
+    private fun extractQueueRequest(intent: Intent?): QueueRequest? {
+        if (intent == null) return null
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getSerializableExtra(EXTRA_QUEUE_REQUEST, QueueRequest::class.java)
+        } else {
+            intent.getSerializableExtra(EXTRA_QUEUE_REQUEST) as? QueueRequest
+        }
+    }
+
+    private fun syncQueueState() {
+        PlaybackState.queueItems = queue.toList()
+        PlaybackState.queueIndex = queueIndex
+        if (queueIndex in queue.indices) {
+            PlaybackState.lastRequest = queue[queueIndex]
+            PlaybackState.currentTitle = queue[queueIndex].title
+        }
+        PlaybackState.notifyChanged()
+    }
+
+    private fun showOverlayBanner(title: String) {
+        val prefix = if (queue.size > 1) "[${queueIndex + 1}/${queue.size}] " else ""
+        tvOverlayTitle.text = "$prefix$title"
+        tvOverlayHint.text = if (queue.size > 1) {
+            "▲ Ses / Altyazı / Kuyruk (${queueIndex + 1}/${queue.size})  ·  ◀ / ▶ ±10 sn"
+        } else {
+            "▲ Ses / Altyazı Menüsü  ·  ◀ / ▶ ±10 sn"
+        }
+        overlayHeader.animate().cancel()
+        overlayHeader.alpha = 1f
+        overlayHeader.animate().alpha(0f).setStartDelay(5000).setDuration(600).start()
+    }
+
     @OptIn(UnstableApi::class)
     private fun startPlayback(request: PlayRequest) {
-        releasePlayer()
+        releasePlayer(saveHistory = false)
         currentRequest = request
-        tvOverlayTitle.text = request.title
-        tvOverlayTitle.alpha = 1f
-        tvOverlayTitle.animate().alpha(0f).setStartDelay(4500).setDuration(600).start()
+        ticksSinceHistorySave = 0
+        PlaybackState.playbackEnded = false
+        showOverlayBanner(request.title)
 
         val userAgent = request.headers.entries
             .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }
@@ -135,7 +204,7 @@ class PlayerActivity : AppCompatActivity(), PlayerController {
         if (extraHeaders.keys.none { it.equals("Accept-Language", ignoreCase = true) }) {
             extraHeaders["Accept-Language"] = "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7"
         }
-        Log.i("TVHandoff", "Playing kind=${request.kind} url=${request.url} headers=${extraHeaders.keys} referer=${extraHeaders.entries.firstOrNull { it.key.equals("Referer", true) }?.value}")
+        Log.i("TVHandoff", "Playing [${queueIndex + 1}/${queue.size}] kind=${request.kind} url=${request.url}")
 
         val okHttpClient = OkHttpClient.Builder()
             .followRedirects(true)
@@ -151,7 +220,7 @@ class PlayerActivity : AppCompatActivity(), PlayerController {
         val mediaSourceFactory = DefaultMediaSourceFactory(this)
             .setDataSourceFactory(httpDataSourceFactory)
 
-        val trackSelector = DefaultTrackSelector(this).apply {
+        val selector = DefaultTrackSelector(this).apply {
             parameters = buildUponParameters()
                 .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
                 .setMaxVideoBitrate(Int.MAX_VALUE)
@@ -160,16 +229,16 @@ class PlayerActivity : AppCompatActivity(), PlayerController {
                 .setPreferredTextLanguages("tr", "tur", "tr-TR", "tr_TR")
                 .build()
         }
+        trackSelector = selector
 
         val exoPlayer = ExoPlayer.Builder(this)
             .setMediaSourceFactory(mediaSourceFactory)
-            .setTrackSelector(trackSelector)
+            .setTrackSelector(selector)
             .build()
 
         val mediaItemBuilder = MediaItem.Builder()
             .setUri(Uri.parse(request.url))
 
-        // Medya türüne veya uzantıya göre MIME tipi ipucu (uzantısız .php HLS akışları dahil)
         val lowerUrl = request.url.lowercase()
         when {
             request.kind.equals("HLS", ignoreCase = true) || lowerUrl.contains(".m3u8") -> {
@@ -217,21 +286,28 @@ class PlayerActivity : AppCompatActivity(), PlayerController {
                 } else {
                     "Oynatma hatası: ${error.errorCodeName}"
                 }
-                Toast.makeText(
-                    this@PlayerActivity,
-                    toastMsg,
-                    Toast.LENGTH_LONG
-                ).show()
+                Toast.makeText(this@PlayerActivity, toastMsg, Toast.LENGTH_LONG).show()
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 PlaybackState.isPlaying = playbackState == Player.STATE_READY || playbackState == Player.STATE_BUFFERING
                 cachedPaused = !exoPlayer.isPlaying
+                if (playbackState == Player.STATE_ENDED) {
+                    saveCurrentProgressToHistory()
+                    if (queueIndex + 1 < queue.size) {
+                        playNextInQueue(auto = true)
+                    } else {
+                        PlaybackState.playbackEnded = true
+                    }
+                }
                 PlaybackState.notifyChanged()
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 cachedPaused = !isPlaying
+                if (!isPlaying) {
+                    saveCurrentProgressToHistory()
+                }
             }
 
             override fun onTracksChanged(tracks: Tracks) {
@@ -255,13 +331,18 @@ class PlayerActivity : AppCompatActivity(), PlayerController {
 
         player = exoPlayer
         playerView.player = exoPlayer
+        applySavedSubtitleSize()
+
         cachedPositionSec = request.positionSec
         cachedDurationSec = 0L
         cachedPaused = false
         PlaybackState.activeController = this
         PlaybackState.isPlaying = true
+        PlaybackState.lastRequest = request
         PlaybackState.currentTitle = request.title
-        PlaybackState.notifyChanged()
+        syncQueueState()
+
+        WatchHistoryStore.saveOrUpdate(this, request, request.positionSec, 0L)
 
         exoPlayer.setMediaItem(mediaItemBuilder.build())
         if (request.positionSec > 0L) {
@@ -273,6 +354,57 @@ class PlayerActivity : AppCompatActivity(), PlayerController {
         mainHandler.post(progressUpdater)
     }
 
+    private fun playNextInQueue(auto: Boolean = false) {
+        if (queueIndex + 1 >= queue.size) {
+            if (!auto) {
+                Toast.makeText(this, "Kuyrukta başka bölüm yok", Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
+        saveCurrentProgressToHistory()
+        queueIndex++
+        syncQueueState()
+        val next = queue[queueIndex]
+        Toast.makeText(
+            this,
+            "Sonraki bölüm (${queueIndex + 1}/${queue.size}): ${next.title}",
+            Toast.LENGTH_SHORT
+        ).show()
+        startPlayback(next)
+    }
+
+    private fun playPrevInQueue() {
+        if (queueIndex <= 0) {
+            player?.seekTo(0L)
+            return
+        }
+        saveCurrentProgressToHistory()
+        queueIndex--
+        syncQueueState()
+        val prev = queue[queueIndex]
+        Toast.makeText(
+            this,
+            "Önceki bölüm (${queueIndex + 1}/${queue.size}): ${prev.title}",
+            Toast.LENGTH_SHORT
+        ).show()
+        startPlayback(prev)
+    }
+
+    private fun jumpToQueueIndex(targetIndex: Int) {
+        if (targetIndex !in queue.indices) return
+        saveCurrentProgressToHistory()
+        queueIndex = targetIndex
+        syncQueueState()
+        startPlayback(queue[queueIndex])
+    }
+
+    override fun appendQueue(items: List<PlayRequest>) {
+        if (items.isEmpty()) return
+        queue.addAll(items)
+        syncQueueState()
+        showOverlayBanner(currentRequest?.title ?: "Video")
+    }
+
     override fun onRemoteControl(action: String, positionSec: Long) {
         val p = player ?: return
         when (action) {
@@ -282,6 +414,8 @@ class PlayerActivity : AppCompatActivity(), PlayerController {
             "pause" -> p.pause()
             "play" -> p.play()
             "seek" -> p.seekTo(positionSec.coerceAtLeast(0L) * 1000L)
+            "next" -> playNextInQueue(auto = false)
+            "prev" -> playPrevInQueue()
             "stop" -> finish()
         }
     }
@@ -292,10 +426,220 @@ class PlayerActivity : AppCompatActivity(), PlayerController {
 
     override fun isPaused(): Boolean = cachedPaused
 
+    // --- TV Kumandası Ses / Altyazı / Kuyruk Menüleri ---
+
+    private fun showPlayerOptionsMenu() {
+        val items = mutableListOf(
+            "🔊 Ses Dili Seç",
+            "💬 Altyazı Seç",
+            "🔤 Altyazı Boyutu"
+        )
+        if (queue.size > 1) {
+            items.add("📋 İzleme Kuyruğu (${queueIndex + 1}/${queue.size})")
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("Oynatıcı Ayarları")
+            .setItems(items.toTypedArray()) { _, which ->
+                when (which) {
+                    0 -> showAudioTrackPicker()
+                    1 -> showSubtitleTrackPicker()
+                    2 -> showSubtitleSizePicker()
+                    3 -> showQueuePicker()
+                }
+            }
+            .setNegativeButton("Kapat", null)
+            .show()
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun showAudioTrackPicker() {
+        val p = player ?: return
+        val selector = trackSelector ?: return
+
+        data class AudioOption(val label: String, val group: Tracks.Group, val trackIndex: Int, val selected: Boolean)
+
+        val options = mutableListOf<AudioOption>()
+        for (group in p.currentTracks.groups) {
+            if (group.type != C.TRACK_TYPE_AUDIO) continue
+            for (i in 0 until group.length) {
+                if (!group.isTrackSupported(i)) continue
+                val fmt = group.getTrackFormat(i)
+                val lang = formatLanguageName(fmt.language)
+                val extra = fmt.label?.takeIf { it.isNotBlank() && !it.equals(lang, true) }
+                val ch = if (fmt.channelCount > 0) "${fmt.channelCount}ch" else ""
+                val selected = group.isTrackSelected(i)
+                val label = buildString {
+                    if (selected) append("✓ ")
+                    append(lang)
+                    if (!extra.isNullOrBlank()) append(" · $extra")
+                    if (ch.isNotBlank()) append(" ($ch)")
+                }
+                options.add(AudioOption(label, group, i, selected))
+            }
+        }
+
+        if (options.isEmpty()) {
+            Toast.makeText(this, "Seçilebilir ses kanalı bulunamadı", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("🔊 Ses Dili Seç")
+            .setItems(options.map { it.label }.toTypedArray()) { _, which ->
+                val opt = options[which]
+                val override = TrackSelectionOverride(opt.group.mediaTrackGroup, listOf(opt.trackIndex))
+                selector.parameters = selector.buildUponParameters()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+                    .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                    .addOverride(override)
+                    .build()
+                Toast.makeText(this, "Ses: ${opt.label.removePrefix("✓ ")}", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Kapat", null)
+            .show()
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun showSubtitleTrackPicker() {
+        val p = player ?: return
+        val selector = trackSelector ?: return
+
+        data class SubOption(val label: String, val group: Tracks.Group?, val trackIndex: Int, val selected: Boolean)
+
+        val options = mutableListOf<SubOption>()
+        var anySelected = false
+
+        for (group in p.currentTracks.groups) {
+            if (group.type != C.TRACK_TYPE_TEXT) continue
+            for (i in 0 until group.length) {
+                if (!group.isTrackSupported(i)) continue
+                val fmt = group.getTrackFormat(i)
+                val lang = formatLanguageName(fmt.language)
+                val extra = fmt.label?.takeIf { it.isNotBlank() && !it.equals(lang, true) }
+                val selected = group.isTrackSelected(i)
+                if (selected) anySelected = true
+                val label = buildString {
+                    if (selected) append("✓ ")
+                    append(lang)
+                    if (!extra.isNullOrBlank()) append(" · $extra")
+                }
+                options.add(SubOption(label, group, i, selected))
+            }
+        }
+
+        val offLabel = if (!anySelected) "✓ Altyazı Kapalı" else "Altyazı Kapalı"
+        options.add(0, SubOption(offLabel, null, -1, !anySelected))
+
+        AlertDialog.Builder(this)
+            .setTitle("💬 Altyazı Seç")
+            .setItems(options.map { it.label }.toTypedArray()) { _, which ->
+                val opt = options[which]
+                if (opt.group == null) {
+                    selector.parameters = selector.buildUponParameters()
+                        .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                        .build()
+                    Toast.makeText(this, "Altyazı kapatıldı", Toast.LENGTH_SHORT).show()
+                } else {
+                    val override = TrackSelectionOverride(opt.group.mediaTrackGroup, listOf(opt.trackIndex))
+                    selector.parameters = selector.buildUponParameters()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                        .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                        .addOverride(override)
+                        .build()
+                    Toast.makeText(this, "Altyazı: ${opt.label.removePrefix("✓ ")}", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("Kapat", null)
+            .show()
+    }
+
+    private fun showSubtitleSizePicker() {
+        val current = WatchHistoryStore.getSubtitleSizeMode(this)
+        val labels = arrayOf("Küçük", "Normal", "Büyük", "Çok Büyük")
+            .mapIndexed { idx, name -> if (idx == current) "✓ $name" else name }
+            .toTypedArray()
+
+        AlertDialog.Builder(this)
+            .setTitle("🔤 Altyazı Boyutu")
+            .setItems(labels) { _, which ->
+                WatchHistoryStore.setSubtitleSizeMode(this, which)
+                applySavedSubtitleSize()
+                Toast.makeText(this, "Altyazı boyutu güncellendi", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Kapat", null)
+            .show()
+    }
+
+    private fun showQueuePicker() {
+        if (queue.isEmpty()) return
+        val labels = queue.mapIndexed { idx, item ->
+            val mark = if (idx == queueIndex) "▶ " else "${idx + 1}. "
+            "$mark${item.title}"
+        }.toTypedArray()
+
+        AlertDialog.Builder(this)
+            .setTitle("📋 İzleme Kuyruğu (${queueIndex + 1}/${queue.size})")
+            .setItems(labels) { _, which ->
+                jumpToQueueIndex(which)
+            }
+            .setNegativeButton("Kapat", null)
+            .show()
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun applySavedSubtitleSize() {
+        val subView = playerView.subtitleView ?: return
+        val fraction = when (WatchHistoryStore.getSubtitleSizeMode(this)) {
+            0 -> SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * 0.8f
+            2 -> SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * 1.25f
+            3 -> SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * 1.55f
+            else -> SubtitleView.DEFAULT_TEXT_SIZE_FRACTION
+        }
+        subView.setFractionalTextSize(fraction)
+    }
+
+    private fun formatLanguageName(code: String?): String {
+        if (code.isNullOrBlank() || code.equals("und", ignoreCase = true)) return "Varsayılan"
+        return try {
+            val loc = Locale.forLanguageTag(code)
+            loc.getDisplayLanguage(Locale("tr")).replaceFirstChar { it.uppercase() }.ifBlank { code.uppercase() }
+        } catch (_: Exception) {
+            code.uppercase()
+        }
+    }
+
+    private fun saveCurrentProgressToHistory() {
+        val req = currentRequest ?: return
+        val pos = player?.currentPosition?.coerceAtLeast(0L)?.div(1000L) ?: cachedPositionSec
+        val dur = player?.duration?.takeIf { it > 0L }?.div(1000L) ?: cachedDurationSec
+        WatchHistoryStore.saveOrUpdate(this, req, pos, dur)
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN) {
             val p = player
             when (event.keyCode) {
+                KeyEvent.KEYCODE_MENU,
+                KeyEvent.KEYCODE_INFO -> {
+                    showPlayerOptionsMenu()
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_UP -> {
+                    if (p != null && !playerView.isControllerFullyVisible) {
+                        showPlayerOptionsMenu()
+                        return true
+                    }
+                }
+                KeyEvent.KEYCODE_MEDIA_NEXT -> {
+                    playNextInQueue(auto = false)
+                    return true
+                }
+                KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
+                    playPrevInQueue()
+                    return true
+                }
                 KeyEvent.KEYCODE_DPAD_CENTER,
                 KeyEvent.KEYCODE_ENTER,
                 KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
@@ -324,7 +668,10 @@ class PlayerActivity : AppCompatActivity(), PlayerController {
         return super.dispatchKeyEvent(event)
     }
 
-    private fun releasePlayer() {
+    private fun releasePlayer(saveHistory: Boolean = true) {
+        if (saveHistory) {
+            saveCurrentProgressToHistory()
+        }
         mainHandler.removeCallbacks(progressUpdater)
         PlaybackState.activeController = null
         PlaybackState.isPlaying = false
@@ -334,21 +681,24 @@ class PlayerActivity : AppCompatActivity(), PlayerController {
         PlaybackState.notifyChanged()
         player?.release()
         player = null
+        trackSelector = null
     }
 
     override fun onStop() {
         super.onStop()
+        saveCurrentProgressToHistory()
         if (isFinishing) {
-            releasePlayer()
+            releasePlayer(saveHistory = false)
         }
     }
 
     override fun onDestroy() {
-        releasePlayer()
+        releasePlayer(saveHistory = true)
         super.onDestroy()
     }
 
     companion object {
         const val EXTRA_PLAY_REQUEST = "extra_play_request"
+        const val EXTRA_QUEUE_REQUEST = "extra_queue_request"
     }
 }

@@ -85,7 +85,10 @@ try {
 
 $ApkPath = Join-Path $ProjectDir "app\build\outputs\apk\debug\app-debug.apk"
 if (Test-Path $ApkPath) {
-    $OutApk = Join-Path (Split-Path $ProjectDir -Parent) "TV-Handoff-v1.3.2.apk"
+    $GradleText = Get-Content -Path (Join-Path $ProjectDir "app\build.gradle.kts") -Raw
+    $VerMatch = [regex]::Match($GradleText, 'versionName\s*=\s*"([^"]+)"')
+    $Ver = if ($VerMatch.Success) { $VerMatch.Groups[1].Value } else { "dev" }
+    $OutApk = Join-Path (Split-Path $ProjectDir -Parent) "TV-Handoff-v$Ver.apk"
     Copy-Item -Path $ApkPath -Destination $OutApk -Force
     Write-Host "`nBASARILI! APK hazir: $OutApk" -ForegroundColor Green
 } else {

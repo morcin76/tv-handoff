@@ -4,7 +4,8 @@
 const MEDIA_URL_REGEX = /\.(m3u8|mpd|mp4|m4v|webm|mkv)(\?.*|#.*|$)/i;
 const SUBTITLE_URL_REGEX = /\.(vtt|srt)(\?.*|#.*|$)/i;
 const SEGMENT_IGNORE_REGEX = /\.(ts|m4s|m4a|aac|mp3|ogg|opus|wav|flac|jpg|jpeg|png|webp|gif|css|js|woff2?)(\?.*|#.*|$)/i;
-const TRACKING_IGNORE_REGEX = /(doubleclick|googlesyndication|google-analytics|adservice|analytics|telemetry|beacon|pixel)/i;
+const TRACKING_IGNORE_REGEX = /(doubleclick|googlesyndication|google-analytics|adservice|adserver|adsystem|imasdk|ima3|analytics|telemetry|beacon|pixel|jwpltx|pubmatic|rubiconproject|openx|taboola|outbrain|exoclick|juicyads|trafficjunky|popads|propellerads|adnxs|criteo|spotx|springserve|aniview|vidazoo|mgid)/i;
+const AD_MEDIA_REGEX = /(^|[\/_\-.?&=])(vast|vpaid|preroll|pre[-_]?roll|midroll|mid[-_]?roll|postroll|post[-_]?roll|ad[-_]?break|advert|commercial|reklam|promo[-_]?ad|ads?)([\/_\-.?&=]|$)/i;
 // Sadece ses, sadece görüntü, altyazı veya önizleme akışlarını ele
 const AUDIO_OR_VIDEO_ONLY_REGEX = /(^|[\/_\-.?&=])(audio[-_]?only|video[-_]?only|a[-_]?only|v[-_]?only|audio|sound|voice|dub|aac|mp3|opus|subtitle|subtitles|caption|captions|thumb|thumbs|thumbnail|sprite|preview|teaser|storyboard)([\/_\-.?&=]|$)/i;
 const MASTER_HLS_REGEX = /(^|[\/_\-.])(master|playlist|manifest|index|nm\.php)([\/_\-.?]|$)/i;
@@ -133,7 +134,11 @@ function filterVisibleStreams(streams = []) {
   });
 
   // Hiçbir şey kalmadıysa (beklenmedik durum) orijinali döndür
-  return filtered.length > 0 ? filtered : streams;
+  const visible = filtered.length > 0 ? filtered : streams;
+  return visible.map((s, idx) => ({
+    ...s,
+    isRecommended: idx === 0
+  }));
 }
 
 function isYouTubeUrl(url = "") {
@@ -193,6 +198,7 @@ async function updateBadge(tabId, state) {
 async function recordStream(tabId, item) {
   if (tabId < 0) return;
   if (AUDIO_OR_VIDEO_ONLY_REGEX.test(item.url)) return;
+  if (AD_MEDIA_REGEX.test(item.url)) return;
 
   const state = await getTabState(tabId);
   const enriched = {
@@ -242,6 +248,7 @@ chrome.webRequest.onBeforeSendHeaders.addListener(
     if (details.tabId < 0) return;
     if (!details.url.startsWith("http")) return;
     if (TRACKING_IGNORE_REGEX.test(details.url)) return;
+    if (AD_MEDIA_REGEX.test(details.url)) return;
     if (SEGMENT_IGNORE_REGEX.test(details.url)) return;
 
     const headers = normalizeHeaders(details.requestHeaders, details.initiator || "");
@@ -296,6 +303,7 @@ chrome.webRequest.onHeadersReceived.addListener(
     if (details.statusCode < 200 || details.statusCode >= 400) return;
     if (!details.url.startsWith("http")) return;
     if (TRACKING_IGNORE_REGEX.test(details.url)) return;
+    if (AD_MEDIA_REGEX.test(details.url)) return;
     if (SEGMENT_IGNORE_REGEX.test(details.url)) return;
 
     const ctHeader = (details.responseHeaders || []).find(

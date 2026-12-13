@@ -52,14 +52,34 @@
     <!-- Aktif TV Kumandası (TV oynatıyorsa görünür) -->
     <section id="remoteCard" class="card remote-card hidden">
       <div class="row-between">
-        <div class="remote-title" id="remoteTitle">TV'de Oynatılıyor</div>
+        <div class="remote-title-wrap">
+          <span id="remoteQueueBadge" class="badge badge-queue hidden">1/1</span>
+          <div class="remote-title" id="remoteTitle">TV'de Oynatılıyor</div>
+        </div>
         <span class="remote-time" id="remoteTime"></span>
       </div>
       <div class="remote-controls">
+        <button class="btn-remote btn-queue-nav hidden" id="remotePrevBtn" data-action="prev" title="Önceki Bölüm">⏮</button>
         <button class="btn-remote" data-action="seek_back">-15 sn</button>
-        <button class="btn-remote btn-remote-main" data-action="toggle" id="remoteToggleBtn">⏯ Oynat/Duraklat</button>
+        <button class="btn-remote btn-remote-main" data-action="toggle" id="remoteToggleBtn">⏯</button>
         <button class="btn-remote" data-action="seek_fwd">+15 sn</button>
-        <button class="btn-remote btn-danger" data-action="stop">⏹</button>
+        <button class="btn-remote btn-queue-nav hidden" id="remoteNextBtn" data-action="next" title="Sonraki Bölüm">⏭</button>
+        <button class="btn-remote btn-danger" data-action="stop" title="Durdur">⏹</button>
+      </div>
+    </section>
+
+    <!-- İzleme Kuyruğu (Model A — PC Kapalıyken Bile Oynar) -->
+    <section id="queueSection" class="card queue-card hidden">
+      <div class="row-between">
+        <div class="queue-header-title">
+          🎬 İzleme Kuyruğu <span id="queueCountBadge" class="badge badge-queue">0</span>
+        </div>
+        <button id="clearQueueBtn" class="btn-ghost btn-sm">Temizle</button>
+      </div>
+      <div id="queueList" class="queue-list"></div>
+      <div class="queue-actions">
+        <button id="sendQueueBtn" class="btn-primary queue-send-btn">▶ Kuyruğu TV'ye Gönder</button>
+        <button id="appendQueueBtn" class="btn-ghost queue-append-btn hidden" title="Mevcut TV kuyruğunun sonuna ekle">+ TV'ye Ekle</button>
       </div>
     </section>
 

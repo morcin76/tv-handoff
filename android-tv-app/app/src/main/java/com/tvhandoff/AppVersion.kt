@@ -7,9 +7,18 @@ data class ChangelogEntry(
 )
 
 object AppVersion {
-    const val VERSION = "1.3.2"
+    const val VERSION = "1.4.0"
 
     val CHANGELOG = listOf(
+        ChangelogEntry(
+            version = "1.4.0",
+            date = "2026-12-14",
+            changes = listOf(
+                "Model A İzleme Kuyruğu (POST /queue) eklendi: Her bölüm kendi HTTP başlıkları ve altyazılarıyla saklanır, bölüm bitince otomatik sıradakine geçilir (PC kapalıyken bile).",
+                "TV kumandasına (▲ / Menü) Ses Dili seçici, Altyazı seçici, Altyazı Boyutu (Küçük–Çok Büyük) ve Kuyruk bölüm listesi eklendi.",
+                "İzleme Geçmişi eklendi: Son 15 video ve kaldığın saniye TV'de kaydedilir, ana ekrandan PC'ye dokunmadan devam edilebilir."
+            )
+        ),
         ChangelogEntry(
             version = "1.3.2",
             date = "2026-12-14",
