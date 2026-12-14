@@ -7,9 +7,23 @@ data class ChangelogEntry(
 )
 
 object AppVersion {
-    const val VERSION = "1.6.2"
+    const val VERSION = "1.6.4"
 
     val CHANGELOG = listOf(
+        ChangelogEntry(
+            version = "1.6.4",
+            date = "2026-12-14",
+            changes = listOf(
+                "Chrome eklentisine içerik tabanlı (#EXTM3U / <MPD / WEBVTT) akış yakalayıcı eklendi; Dizibox (DBX Pro) gibi gizli uzantılı oynatıcılardan akışlar gerçek başlıklarla yakalanır."
+            )
+        ),
+        ChangelogEntry(
+            version = "1.6.3",
+            date = "2026-12-14",
+            changes = listOf(
+                "Chrome eklentisinde gizli/uzantısız HLS akış (DBX Pro vb.) yakalama, dizi genel sayfası bölüm taraması ve eski arka plan servisi yenileme uyarısı eklendi."
+            )
+        ),
         ChangelogEntry(
             version = "1.6.2",
             date = "2026-12-14",

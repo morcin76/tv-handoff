@@ -1,6 +1,22 @@
-const APP_VERSION = "1.6.2";
+const APP_VERSION = "1.6.4";
 
 const CHANGELOG = [
+  {
+    version: "1.6.4",
+    date: "2026-12-14",
+    changes: [
+      "İçerik tabanlı akış yakalama (stream-hook.js) eklendi: Dizibox (DBX Pro) gibi URL uzantısını ve Content-Type başlığını gizleyen oynatıcılarda #EXTM3U / <MPD / WEBVTT akışları gerçek HTTP başlıklarıyla birlikte otomatik yakalanır."
+    ]
+  },
+  {
+    version: "1.6.3",
+    date: "2026-12-14",
+    changes: [
+      "Gizli/uzantısız HLS akış yakalama güçlendirildi: text/plain veya octet-stream dönen (ör. DBX Pro / .txt / /hls/) oynatıcılar ve iframe Performance Resource yedek taraması eklendi.",
+      "Türkçe dublajlı akışların yanlışlıkla elenmesine yol açan 'dub' / 'ads?' filtreleri düzeltildi.",
+      "Oto-Sonraki Bölüm tarayıcısı artık dizi genel (bölüm listesi) sayfalarındaki tüm bölümleri de tarayabilir; eski arka plan servisi tespit edilirse yenileme uyarısı gösterilir."
+    ]
+  },
   {
     version: "1.6.2",
     date: "2026-12-14",

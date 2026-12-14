@@ -11,8 +11,8 @@ android {
         applicationId = "com.tvhandoff"
         minSdk = 21
         targetSdk = 34
-        versionCode = 14
-        versionName = "1.6.2"
+        versionCode = 16
+        versionName = "1.6.4"
     }
 
     buildTypes {

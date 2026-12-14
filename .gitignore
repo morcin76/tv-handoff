@@ -4,6 +4,11 @@ android-tv-app/build/
 android-tv-app/app/build/
 android-tv-app/local.properties
 android-tv-app/*.apk
+android-phone-app/.gradle/
+android-phone-app/build/
+android-phone-app/app/build/
+android-phone-app/local.properties
+android-phone-app/*.apk
 *.apk
 *.ap_
 *.aab

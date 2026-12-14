@@ -55,6 +55,7 @@ let lastTvStatus = null;
 let streamQueue = [];
 let showAllStreams = false;
 let lastDomDirectSrc = null;
+let lastDomFrameUrl = "";
 let autoNextState = {
   enabled: false,
   tvBaseUrl: "",
@@ -207,25 +208,46 @@ async function probeActiveTabVideo() {
         const v = videos[0];
         const src = v.currentSrc || v.src || "";
         const hasVideoTrack = v.videoWidth > 0 && v.videoHeight > 0;
+        let perfStream = null;
+        try {
+          const entries = performance.getEntriesByType("resource") || [];
+          const candidates = entries
+            .map((e) => e.name || "")
+            .filter(
+              (u) =>
+                u.startsWith("http") &&
+                !/(doubleclick|googlesyndication|google-analytics|imasdk|vast|vpaid)/i.test(u) &&
+                (/\.(m3u8?|mpd|mp4|m4v)(\?|$|#)/i.test(u) ||
+                  /(\/hls\/|\/m3u8\/|(?:^|\/)(?:master|playlist|manifest|index)\.(?:txt|m3u|php|bin))/i.test(u))
+            );
+          if (candidates.length > 0) {
+            const master = candidates.find((u) => /(master|playlist|manifest|index|nm\.php)/i.test(u));
+            perfStream = master || candidates[0];
+          }
+        } catch (_) {}
         return {
           currentTime: Number.isFinite(v.currentTime) ? Math.floor(v.currentTime) : 0,
           duration: Number.isFinite(v.duration) ? Math.floor(v.duration) : 0,
-          directSrc: hasVideoTrack && src.startsWith("http") ? src : null
+          directSrc: hasVideoTrack && src.startsWith("http") ? src : perfStream,
+          frameUrl: window.location.href
         };
       }
     });
 
-    let best = { currentTime: 0, duration: 0, directSrc: null };
+    let best = { currentTime: 0, duration: 0, directSrc: null, frameUrl: "" };
     for (const r of results) {
       const val = r.result;
       if (!val) continue;
       if (val.currentTime > best.currentTime || (val.duration > best.duration && best.currentTime === 0)) {
-        best = val;
+        best = { ...val, directSrc: val.directSrc || best.directSrc };
+      } else if (!best.directSrc && val.directSrc) {
+        best.directSrc = val.directSrc;
+        best.frameUrl = val.frameUrl || best.frameUrl;
       }
     }
     return best;
   } catch {
-    return { currentTime: 0, duration: 0, directSrc: null };
+    return { currentTime: 0, duration: 0, directSrc: null, frameUrl: "" };
   }
 }
 
@@ -533,13 +555,24 @@ function renderMediaList(domDirectSrc) {
   }
 
   if (domDirectSrc && !items.some((i) => i.url === domDirectSrc)) {
+    const isHlsFallback =
+      /\.m3u8?(\?|$|#)/i.test(domDirectSrc) ||
+      /(\/hls\/|\/m3u8\/|(?:^|\/)(?:master|playlist|manifest|index)\.(?:txt|m3u|php|bin))/i.test(domDirectSrc);
+    const refUrl = lastDomFrameUrl || activeTab?.url || "";
+    const fallbackHeaders = {};
+    if (refUrl.startsWith("http")) {
+      fallbackHeaders.Referer = refUrl;
+      try {
+        fallbackHeaders.Origin = new URL(refUrl).origin;
+      } catch (_) {}
+    }
     items.push({
       isYouTube: false,
       isRecommended: items.length === 0,
-      kind: "VIDEO",
+      kind: isHlsFallback ? "HLS" : "VIDEO",
       title: extractShortLabel(domDirectSrc),
       url: domDirectSrc,
-      headers: { Referer: activeTab?.url || "" }
+      headers: fallbackHeaders
     });
   }
 
@@ -675,13 +708,20 @@ async function loadAutoNextState() {
 }
 
 async function updateAutoNext(patch) {
+  let ok = false;
   try {
     const state = await chrome.runtime.sendMessage({
       type: "UPDATE_AUTO_NEXT_STATE",
       patch
     });
-    if (state) autoNextState = state;
+    if (state && typeof state === "object") {
+      autoNextState = state;
+      ok = true;
+    }
   } catch (_) {}
+  if (!ok) {
+    showToast("Eklenti arka planı eski sürümde! chrome://extensions → Yenile (🔄) yapın.", true);
+  }
   renderAutoNext();
 }
 
@@ -816,26 +856,36 @@ async function scanNextEpisodePagesInActiveTab() {
             };
           }
 
-          if (curInfo) {
-            const epInfo = parseEp(href.pathname);
-            if (!epInfo) continue;
-            if (curInfo.season !== null && epInfo.season !== null && epInfo.season !== curInfo.season) {
-              continue;
-            }
-            if (epInfo.ep > curInfo.ep) {
+          const epInfo = parseEp(href.pathname);
+          if (epInfo) {
+            if (curInfo) {
+              if (curInfo.season !== null && epInfo.season !== null && epInfo.season !== curInfo.season) {
+                continue;
+              }
+              if (epInfo.ep > curInfo.ep) {
+                seen.add(clean);
+                numericMatches.push({
+                  season: epInfo.season ?? 0,
+                  ep: epInfo.ep,
+                  url: href.href,
+                  title: text && text.length <= 80 ? text : `Bölüm ${epInfo.ep}`
+                });
+              }
+            } else {
               seen.add(clean);
               numericMatches.push({
+                season: epInfo.season ?? 0,
                 ep: epInfo.ep,
                 url: href.href,
-                title: text && text.length <= 80 ? text : `Bölüm ${epInfo.ep}`
+                title: text && text.length <= 80 ? text : `S${epInfo.season ?? 1}E${epInfo.ep}`
               });
             }
           }
         }
 
         if (numericMatches.length > 0) {
-          numericMatches.sort((a, b) => a.ep - b.ep);
-          return numericMatches.slice(0, 12).map(({ url, title }) => ({ url, title }));
+          numericMatches.sort((a, b) => (a.season !== b.season ? a.season - b.season : a.ep - b.ep));
+          return numericMatches.slice(0, 24).map(({ url, title }) => ({ url, title }));
         }
         return explicitNext ? [explicitNext] : [];
       }
@@ -897,6 +947,7 @@ async function init() {
   capturedStreams = mediaState?.streams || [];
   capturedSubtitles = mediaState?.subtitles || [];
 
+  lastDomFrameUrl = probe.frameUrl || "";
   renderSubtitles();
   renderMediaList(probe.directSrc);
   checkTvConnection();

@@ -1,15 +1,16 @@
 // TV Handoff — Background Service Worker
 // Yakalanan medya akışlarını (HLS/DASH/MP4), altyazıları (.vtt/.srt) ve HTTP başlıklarını sekme bazlı saklar.
 
-const MEDIA_URL_REGEX = /\.(m3u8|mpd|mp4|m4v|webm|mkv)(\?.*|#.*|$)/i;
+const MEDIA_URL_REGEX = /\.(m3u8?|mpd|mp4|m4v|webm|mkv)(\?.*|#.*|$)/i;
+const DISGUISED_HLS_URL_REGEX = /(\/hls\/|\/m3u8\/|[?&][^=]*=.*m3u8|(?:^|\/)(?:master|playlist|manifest|index|stream)\.(?:txt|m3u|php|bin|dat)(?:\?.*|#.*|$))/i;
 const SUBTITLE_URL_REGEX = /\.(vtt|srt)(\?.*|#.*|$)/i;
 const SEGMENT_IGNORE_REGEX = /\.(ts|m4s|m4a|aac|mp3|ogg|opus|wav|flac|jpg|jpeg|png|webp|gif|css|js|woff2?)(\?.*|#.*|$)/i;
 const TRACKING_IGNORE_REGEX = /(doubleclick|googlesyndication|google-analytics|adservice|adserver|adsystem|imasdk|ima3|analytics|telemetry|beacon|pixel|jwpltx|pubmatic|rubiconproject|openx|taboola|outbrain|exoclick|juicyads|trafficjunky|popads|propellerads|adnxs|criteo|spotx|springserve|aniview|vidazoo|mgid)/i;
-const AD_MEDIA_REGEX = /(^|[\/_\-.?&=])(vast|vpaid|preroll|pre[-_]?roll|midroll|mid[-_]?roll|postroll|post[-_]?roll|ad[-_]?break|advert|commercial|reklam|promo[-_]?ad|ads?)([\/_\-.?&=]|$)/i;
+const AD_MEDIA_REGEX = /(^|[\/_\-.?&=])(vast|vpaid|preroll|pre[-_]?roll|midroll|mid[-_]?roll|postroll|post[-_]?roll|ad[-_]?break|advert|commercial|reklam|promo[-_]?ad)([\/_\-.?&=]|$)/i;
 // Sadece ses, sadece görüntü, altyazı veya önizleme akışlarını ele
-const AUDIO_OR_VIDEO_ONLY_REGEX = /(^|[\/_\-.?&=])(audio[-_]?only|video[-_]?only|a[-_]?only|v[-_]?only|audio|sound|voice|dub|aac|mp3|opus|subtitle|subtitles|caption|captions|thumb|thumbs|thumbnail|sprite|preview|teaser|storyboard)([\/_\-.?&=]|$)/i;
+const AUDIO_OR_VIDEO_ONLY_REGEX = /(^|[\/_\-.?&=])(audio[-_]?only|video[-_]?only|a[-_]?only|v[-_]?only|audio|sound|voice|aac|mp3|opus|subtitle|subtitles|caption|captions|thumb|thumbs|thumbnail|sprite|preview|teaser|storyboard)([\/_\-.?&=]|$)/i;
 const MASTER_HLS_REGEX = /(^|[\/_\-.])(master|playlist|manifest|index|nm\.php)([\/_\-.?]|$)/i;
-const CHILD_HLS_REGEX = /(^|[\/_\-.])(nl\.php|chunklist|prog_index|media[_-]?\d*|variant|rendition|subplaylist|720p?|1080p?|480p?|360p?|240p?|1440p?|2160p?|4k|hd|sd)([\/_\-.?]|$)/i;
+const CHILD_HLS_REGEX = /(^|[\/_\-.])(nl\.php|chunklist|prog_index|media[_-]?\d*|variant|rendition|subplaylist|sublist[_-]?\d*|720p?|1080p?|480p?|360p?|240p?|1440p?|2160p?|4k|hd|sd)([\/_\-.?]|$)/i;
 
 const MEDIA_CONTENT_TYPES = [
   "application/vnd.apple.mpegurl",
@@ -38,6 +39,8 @@ const IMPORTANT_HEADERS = new Set([
 
 // requestId -> { headers, tabId, url, timestamp }
 const pendingRequestHeaders = new Map();
+// url -> { headers, timestamp } (stream-hook.js içerik tespiti için son başlık önbelleği)
+const recentHeadersByUrl = new Map();
 
 function normalizeHeaders(requestHeaders = [], initiator = "") {
   const result = {};
@@ -63,7 +66,7 @@ function detectMediaKind(url, contentType = "") {
   const ct = contentType.toLowerCase();
   const u = url.toLowerCase();
 
-  if (ct.includes("mpegurl") || /\.m3u8(\?|$|#)/.test(u)) return "HLS";
+  if (ct.includes("mpegurl") || /\.m3u8?(\?|$|#)/.test(u) || DISGUISED_HLS_URL_REGEX.test(u)) return "HLS";
   if (ct.includes("dash+xml") || /\.mpd(\?|$|#)/.test(u)) return "DASH";
   if (ct.includes("video/mp4") || /\.(mp4|m4v)(\?|$|#)/.test(u)) return "MP4";
   if (ct.includes("video/webm") || /\.webm(\?|$|#)/.test(u)) return "WEBM";
@@ -201,9 +204,14 @@ async function recordStream(tabId, item) {
   if (AD_MEDIA_REGEX.test(item.url)) return;
 
   const state = await getTabState(tabId);
+  const resolvedMaster = typeof item.isMaster === "boolean" ? item.isMaster : isMasterPlaylist(item.kind, item.url);
   const enriched = {
     ...item,
-    isMaster: isMasterPlaylist(item.kind, item.url),
+    isMaster: resolvedMaster,
+    priority:
+      typeof item.priority === "number"
+        ? item.priority
+        : getStreamPriority(item.kind, item.url) + (resolvedMaster ? 50 : 0),
     dedupeKey: getStreamDedupeKey(item.url)
   };
 
@@ -250,9 +258,20 @@ chrome.webRequest.onBeforeSendHeaders.addListener(
     if (!details.url.startsWith("http")) return;
     if (TRACKING_IGNORE_REGEX.test(details.url)) return;
     if (AD_MEDIA_REGEX.test(details.url)) return;
-    if (SEGMENT_IGNORE_REGEX.test(details.url)) return;
 
     const headers = normalizeHeaders(details.requestHeaders, details.initiator || "");
+    if (details.type === "xmlhttprequest" || details.type === "other" || !SEGMENT_IGNORE_REGEX.test(details.url)) {
+      recentHeadersByUrl.set(details.url, { headers, timestamp: Date.now() });
+      if (recentHeadersByUrl.size > 300) {
+        const cutoff = Date.now() - 60000;
+        for (const [u, val] of recentHeadersByUrl.entries()) {
+          if (val.timestamp < cutoff) recentHeadersByUrl.delete(u);
+        }
+      }
+    }
+
+    if (SEGMENT_IGNORE_REGEX.test(details.url)) return;
+
     pendingRequestHeaders.set(details.requestId, {
       headers,
       tabId: details.tabId,
@@ -327,12 +346,19 @@ chrome.webRequest.onHeadersReceived.addListener(
       return;
     }
 
-    if (MEDIA_CONTENT_TYPES.some((t) => contentType.includes(t))) {
+    const isTextOrOctet =
+      contentType.includes("text/plain") ||
+      contentType.includes("octet-stream") ||
+      contentType.includes("application/x-www-form-urlencoded");
+    const isDisguisedHls = isTextOrOctet && DISGUISED_HLS_URL_REGEX.test(details.url);
+
+    if (MEDIA_CONTENT_TYPES.some((t) => contentType.includes(t)) || isDisguisedHls) {
       // Çok küçük video önizlemelerini atlamak için content-length kontrolü (mp4/webm için < 300KB atla)
       const clHeader = (details.responseHeaders || []).find(
         (h) => h.name && h.name.toLowerCase() === "content-length"
       );
-      const isPlaylist = contentType.includes("mpegurl") || contentType.includes("dash+xml");
+      const isPlaylist =
+        isDisguisedHls || contentType.includes("mpegurl") || contentType.includes("dash+xml");
       if (!isPlaylist && clHeader) {
         const size = parseInt(clHeader.value, 10);
         if (!Number.isNaN(size) && size > 0 && size < 300 * 1024) {
@@ -340,7 +366,7 @@ chrome.webRequest.onHeadersReceived.addListener(
         }
       }
 
-      const kind = detectMediaKind(details.url, contentType);
+      const kind = isDisguisedHls ? "HLS" : detectMediaKind(details.url, contentType);
       recordStream(details.tabId, {
         url: details.url,
         kind,
@@ -655,8 +681,44 @@ async function dispatchCapturedStreamToTv(tabId, pending, stream, subtitles, sta
 // Service worker uyandığında zamanlayıcıyı geri yükle
 getAutoNextState().then((s) => syncAutoNextScheduler(s)).catch(() => {});
 
-// Popup ile mesajlaşma
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+// Popup ve içerik betikleri ile mesajlaşma
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg.type === "REPORT_DISCOVERED_STREAM" && sender?.tab?.id >= 0 && msg.url) {
+    const cached = recentHeadersByUrl.get(msg.url);
+    const headers = cached ? { ...cached.headers } : {};
+    if (msg.frameUrl && msg.frameUrl.startsWith("http")) {
+      const hasReferer = Object.keys(headers).some((k) => k.toLowerCase() === "referer");
+      const hasOrigin = Object.keys(headers).some((k) => k.toLowerCase() === "origin");
+      if (!hasReferer) headers["Referer"] = msg.frameUrl;
+      if (!hasOrigin) {
+        try {
+          headers["Origin"] = new URL(msg.frameUrl).origin;
+        } catch (_) {}
+      }
+    }
+    const kind = msg.kind || "HLS";
+    const isMaster = Boolean(msg.isMaster);
+    recordStream(sender.tab.id, {
+      url: msg.url,
+      kind,
+      isMaster,
+      priority: (kind === "HLS" ? 100 : kind === "DASH" ? 90 : 70) + (isMaster ? 60 : 10),
+      headers,
+      capturedAt: Date.now()
+    }).then(() => sendResponse({ ok: true }));
+    return true;
+  }
+  if (msg.type === "REPORT_DISCOVERED_SUBTITLE" && sender?.tab?.id >= 0 && msg.url) {
+    const cached = recentHeadersByUrl.get(msg.url);
+    const headers = cached ? { ...cached.headers } : {};
+    recordSubtitle(sender.tab.id, {
+      url: msg.url,
+      label: extractFileName(msg.url) || "Altyazı",
+      headers,
+      capturedAt: Date.now()
+    }).then(() => sendResponse({ ok: true }));
+    return true;
+  }
   if (msg.type === "GET_TAB_MEDIA") {
     getTabState(msg.tabId).then((state) =>
       sendResponse({
